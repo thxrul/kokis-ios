@@ -106,8 +106,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: kokis-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: kokis-ios-${{ runner.os }}-${{ runner.arch }}-
+          key: kokis-ios-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: kokis-ios-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore cached Tauri CLI 2.x
         id: tauri-cli-cache
