@@ -1,0 +1,66 @@
+name: Finalize Split Beta 1 iOS Release (One-Shot)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  finalize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Remove Android assets, update iOS SHA256SUMS.txt and release notes
+        run: |
+          set -euo pipefail
+          for asset in \
+            KokisMobile-0.1.0-beta.1-android-universal-beta.apk \
+            KokisMobile-0.1.0-beta.1-android-app-universal-release.aab \
+            BUILD_INFO-android.json; do
+            gh release delete-asset v0.1.0-beta.1 "$asset" -R "${{ github.repository }}" --yes || true
+          done
+          mkdir -p ios-assets
+          gh release download v0.1.0-beta.1 -R "${{ github.repository }}" --dir ios-assets \
+            -p 'KokisMobile-0.1.0-beta.1-ios-arm64-unsigned.ipa' \
+            -p 'KokisMobile-0.1.0-beta.1-ios-simulator.zip' \
+            -p 'BUILD_INFO-ios.json'
+          (
+            cd ios-assets
+            LC_ALL=C ls -1 | sort | xargs sha256sum > ../SHA256SUMS.txt
+            mv ../SHA256SUMS.txt SHA256SUMS.txt
+            sha256sum --check SHA256SUMS.txt
+          )
+          gh release upload v0.1.0-beta.1 ios-assets/SHA256SUMS.txt -R "${{ github.repository }}" --clobber
+          cat > notes.md <<'EOF'
+          # Kokis iOS v0.1.0-beta.1 (Beta 1)
+
+          First public beta release of **Kokis iOS** — a native YouTube Music client for iOS built with **Rust**, **Tauri v2**, and **Liquid Glass**.
+
+          - **Liquid Glass UI:** Optical translucent design (`web/liquid-glass.css` + runtime `UIGlassEffect` / `UIVisualEffectView` underlay), floating capsule navigation & mini-player, swipe gestures, and haptics.
+          - **Audio & Security:** **AVQueuePlayer** + `MTAudioProcessingTap` 10-band biquad EQ, **iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`), non-persistent `WKWebView` login, and optional CarPlay.
+          - **Android:** See [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android) for the Material 3 Android app.
+
+          ## Installation (iOS 15+ ARM64)
+          1. Download `KokisMobile-0.1.0-beta.1-ios-arm64-unsigned.ipa` and sideload with **AltStore**, **SideStore**, or **Sideloadly** (re-signs with your Apple ID).
+          2. Or download `KokisMobile-0.1.0-beta.1-ios-simulator.zip` to extract and run in Xcode's iOS Simulator (`x86_64` — native on Intel Macs, Rosetta Simulator on Apple Silicon).
+
+          ## Assets
+          - `BUILD_INFO-ios.json`
+          - `KokisMobile-0.1.0-beta.1-ios-arm64-unsigned.ipa`
+          - `KokisMobile-0.1.0-beta.1-ios-simulator.zip`
+          - `SHA256SUMS.txt`
+
+          > Compiled from pre-split commit `02b7d7e64608755eacdacb5847aa0e1df9cebcc2` (iOS CI run `52610380955`).
+          EOF
+          gh release edit v0.1.0-beta.1 \
+            -R "${{ github.repository }}" \
+            --title "Kokis iOS v0.1.0-beta.1 (Beta 1)" \
+            --notes-file notes.md \
+            --prerelease \
+            --draft=false
+          mkdir -p verify-dl
+          gh release download v0.1.0-beta.1 -R "${{ github.repository }}" --dir verify-dl
+          (cd verify-dl && sha256sum --check SHA256SUMS.txt)
