@@ -443,23 +443,13 @@ class MobileWorkflowValidationTests(unittest.TestCase):
     WORKFLOW_SPECS = {
         "ci-verify.yml": {
             "expected_runner": "ubuntu-24.04",
-            "expected_jobs": {"rust-host-and-android-ndk", "web-python-and-mobile-perf"},
+            "expected_jobs": {"rust-host", "web-python-and-mobile-perf"},
             "required_scripts": [
                 "tools/make_sample.py",
-                "tools/check_android_rust.sh",
                 "tools/bench_frontend.mjs",
                 "tools/bench_mobile.mjs",
             ],
             "requires_always_cleanup": False,
-        },
-        "android-build.yml": {
-            "expected_runner": "ubuntu-24.04",
-            "expected_jobs": {"android-build"},
-            "required_scripts": [
-                "tools/configure_mobile_project.py --android",
-                "tools/package_mobile_release.py",
-            ],
-            "requires_always_cleanup": True,
         },
         "ios-build.yml": {
             "expected_runner": "macos-15-intel",

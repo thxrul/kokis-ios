@@ -1,16 +1,11 @@
-# Kokis Mobile
+# Kokis iOS
 
-![Kokis Mobile icon](web/kokis-icon.png "width=96")
+![Kokis iOS icon](web/kokis-icon.png "width=96")
 
-A native cross-platform music player for **YouTube Music** built with Rust and
-[Tauri](https://tauri.app) v2 — no browser tab, no embedded web player. Designed
-with **dual platform-native design systems**:
+A native **iOS** music player for **YouTube Music** built with Rust,
+[Tauri](https://tauri.app) v2, and **Liquid Glass** — no browser tab, no embedded web player.
+Looking for Android? See [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android) (Material 3 / Media3).
 
-- **Android** — **Material 3** (`data-design="material3"`) with tonal surfaces,
-  Material You + artwork dynamic accents, M3 bottom navigation bar & adaptive
-  tablet rail, `>= 48x48px` touch targets, API 33+ predictive back, Android Auto,
-  **Media3 / ExoPlayer** background service + `DynamicsProcessing` 10-band EQ,
-  and **Android Keystore** + isolated WebView login.
 - **iOS** — **Liquid Glass** (`data-design="liquid-glass"`, `web/liquid-glass.css`,
   plus runtime `UIGlassEffect` / `UIVisualEffectView` underlay) with optical
   translucent glass layers, specular highlights, concentric radii, floating
@@ -18,11 +13,10 @@ with **dual platform-native design systems**:
   CarPlay, **AVQueuePlayer** + `MTAudioProcessingTap` 10-band EQ, **iOS Keychain**
   + non-persistent `WKWebView` login, and full accessibility fallbacks.
 - **Desktop (Windows / Linux / macOS)** — keeps the existing **Material 3**
-  desktop experience with `libmpv` playback unchanged.
+  desktop experience with `libmpv` playback unchanged for host development and testing.
 
-> **Status:** **Beta 1 (`v0.1.0-beta.1`)** — all 5 porting phases implemented.
-> Download compiled Android & iOS builds from
-> [Releases (`v0.1.0-beta.1`)](https://github.com/thxrul/kokis-mobile/releases/tag/v0.1.0-beta.1),
+> **Status:** **Beta 1 (`v0.1.0-beta.1`)** — download compiled iOS builds from
+> [Releases (`v0.1.0-beta.1`)](https://github.com/thxrul/kokis-ios/releases/tag/v0.1.0-beta.1),
 > review the architecture in [`docs/MOBILE_PORT_PLAN.md`](docs/MOBILE_PORT_PLAN.md),
 > and follow [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) for physical-device smoke tests.
 

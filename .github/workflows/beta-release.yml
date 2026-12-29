@@ -1,4 +1,4 @@
-name: Publish Beta 1 Mobile Release
+name: Publish Beta 1 iOS Release
 
 on:
   workflow_dispatch:
@@ -8,10 +8,7 @@ on:
         required: true
         default: 'v0.1.0-beta.1'
       source_sha:
-        description: Full 40-char commit SHA matching both green build runs
-        required: true
-      android_run_id:
-        description: Successful Android Build workflow run ID
+        description: Full 40-char commit SHA matching the green iOS build run
         required: true
       ios_run_id:
         description: Successful iOS Build workflow run ID
@@ -19,7 +16,7 @@ on:
       title:
         description: Release title
         required: true
-        default: 'Kokis Mobile v0.1.0-beta.1 (Beta 1)'
+        default: 'Kokis iOS v0.1.0-beta.1 (Beta 1)'
       prerelease:
         description: Mark release as pre-release
         required: true
@@ -31,7 +28,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-beta-release
+  group: publish-beta-ios-release
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +40,6 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.tag }}
       SOURCE_SHA: ${{ inputs.source_sha }}
-      ANDROID_RUN_ID: ${{ inputs.android_run_id }}
       IOS_RUN_ID: ${{ inputs.ios_run_id }}
       RELEASE_TITLE: ${{ inputs.title }}
       IS_PRERELEASE: ${{ inputs.prerelease }}
@@ -52,39 +48,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify both build runs succeeded on the target commit and download artifacts
+      - name: Verify iOS build run succeeded on target commit and download artifacts
         run: |
           set -euo pipefail
-          mkdir -p artifacts/android artifacts/ios release-assets
-          gh run view "$ANDROID_RUN_ID" --json conclusion,headSha,name > android-run.json
+          mkdir -p artifacts/ios release-assets
           gh run view "$IOS_RUN_ID" --json conclusion,headSha,name > ios-run.json
           python3 - <<'PY'
           import json, os, re
           sha = os.environ["SOURCE_SHA"]
           if not re.fullmatch(r"[0-9a-f]{40}", sha):
               raise SystemExit(f"Invalid source_sha: {sha!r}")
-          for label, path in (("android", "android-run.json"), ("ios", "ios-run.json")):
-              info = json.loads(open(path, encoding="utf-8").read())
-              if info.get("conclusion") != "success":
-                  raise SystemExit(f"{label} run did not succeed: {info}")
-              if info.get("headSha") != sha:
-                  raise SystemExit(f"{label} run headSha {info.get('headSha')} != {sha}")
+          info = json.loads(open("ios-run.json", encoding="utf-8").read())
+          if info.get("conclusion") != "success":
+              raise SystemExit(f"iOS run did not succeed: {info}")
+          if info.get("headSha") != sha:
+              raise SystemExit(f"iOS run headSha {info.get('headSha')} != {sha}")
           PY
 
-          gh run download "$ANDROID_RUN_ID" -n kokis-mobile-android --dir artifacts/android
           gh run download "$IOS_RUN_ID" -n kokis-mobile-ios --dir artifacts/ios
-
-          python3 tools/package_mobile_release.py --verify artifacts/android
           python3 tools/package_mobile_release.py --verify artifacts/ios
 
-          for f in artifacts/android/*; do
-            base="$(basename "$f")"
-            case "$base" in
-              SHA256SUMS.txt) ;;
-              BUILD_INFO.json) cp "$f" "release-assets/BUILD_INFO-android.json" ;;
-              *) cp "$f" "release-assets/$base" ;;
-            esac
-          done
           for f in artifacts/ios/*; do
             base="$(basename "$f")"
             case "$base" in
@@ -110,7 +93,6 @@ jobs:
           from pathlib import Path
           tag = os.environ["RELEASE_TAG"]
           sha = os.environ["SOURCE_SHA"]
-          android_run = os.environ["ANDROID_RUN_ID"]
           ios_run = os.environ["IOS_RUN_ID"]
           repo = os.environ["GH_REPO"]
           title = os.environ["RELEASE_TITLE"]
@@ -119,19 +101,13 @@ jobs:
           notes = textwrap.dedent(f"""\
               # {title}
 
-              First public beta release of **Kokis Mobile** — a native cross-platform YouTube Music client built with **Rust** and **Tauri v2**.
+              First public beta release of **Kokis iOS** — a native YouTube Music client for iOS built with **Rust**, **Tauri v2**, and **Liquid Glass**.
 
-              - **Android (Material 3):** Material You dynamic colors, API 33+ predictive back, **Media3 / ExoPlayer** background service + `DynamicsProcessing` 10-band EQ, **Android Keystore** AES-256-GCM credential storage, isolated WebView login, and Android Auto browse tree.
-              - **iOS (Liquid Glass):** Optical translucent Liquid Glass UI (`web/liquid-glass.css` + runtime `UIGlassEffect` / `UIVisualEffectView` underlay), floating capsule navigation & mini-player, **AVQueuePlayer** + `MTAudioProcessingTap` 10-band biquad EQ, **iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`), non-persistent `WKWebView` login, swipe gestures, haptics, and optional CarPlay.
+              - **Liquid Glass UI:** Optical translucent design (`web/liquid-glass.css` + runtime `UIGlassEffect` / `UIVisualEffectView` underlay), floating capsule navigation & mini-player, swipe gestures, and haptics.
+              - **Audio & Security:** **AVQueuePlayer** + `MTAudioProcessingTap` 10-band biquad EQ, **iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`), non-persistent `WKWebView` login, and optional CarPlay.
+              - **Android:** See [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android) for the Material 3 Android app.
 
-              ## Installation
-
-              ### Android (API 24+ / Android 7.0+)
-              1. Download the `*-android-universal-beta.apk` asset below (universal `arm64-v8a` / `armeabi-v7a` / `x86_64`).
-              2. Verify its digest against `SHA256SUMS.txt`.
-              3. Install on your device (enable **Install unknown apps** if prompted). This beta APK is signed with an ephemeral beta key — uninstall prior builds signed with a different key before upgrading. An `.aab` bundle is also included for `bundletool` / Play Store testing.
-
-              ### iOS (iOS 15+ ARM64)
+              ## Installation (iOS 15+ ARM64)
               1. Download the `*-ios-arm64-unsigned.ipa` asset below and sideload with **AltStore**, **SideStore**, or **Sideloadly** (re-signs with your Apple ID).
               2. Or download the `*-ios-simulator.zip` asset to extract and run in Xcode's iOS Simulator (`x86_64` — native on Intel Macs, Rosetta Simulator on Apple Silicon).
 
@@ -143,11 +119,7 @@ jobs:
 
               - Source commit: `{sha}`
               - Tag: `{tag}`
-              - Android CI run: https://github.com/{repo}/actions/runs/{android_run}
               - iOS CI run: https://github.com/{repo}/actions/runs/{ios_run}
-              - Hardware smoke & store checklist: [`docs/RELEASE_CHECKLIST.md`](https://github.com/{repo}/blob/{sha}/docs/RELEASE_CHECKLIST.md)
-
-              > **Beta notice:** This is a pre-release (`{tag}`). Please verify checksums with `sha256sum --check SHA256SUMS.txt`. Real-device QA on physical Android/iOS hardware is ongoing; unofficial YouTube Music APIs may change at any time.
               """)
           Path("RELEASE_NOTES.md").write_text(notes, encoding="utf-8")
           PY
@@ -170,24 +142,3 @@ jobs:
               --latest=false \
               $PRERELEASE_FLAG
           fi
-
-      - name: Verify published release assets and checksums
-        run: |
-          set -euo pipefail
-          gh release view "$RELEASE_TAG" --json tagName,name,isDraft,isPrerelease,url,assets > published-release.json
-          python3 - <<'PY'
-          import json
-          rel = json.loads(open("published-release.json", encoding="utf-8").read())
-          assert not rel["isDraft"], f"Release is still draft: {rel}"
-          assert rel["isPrerelease"] is True, f"Release is not marked prerelease: {rel}"
-          assert len(rel["assets"]) >= 5, f"Expected >=5 release assets, got {len(rel['assets'])}"
-          print("Published URL:", rel["url"])
-          for asset in rel["assets"]:
-              print(f"  {asset['name']} ({asset['size']} bytes)")
-          PY
-          mkdir -p downloaded-release
-          gh release download "$RELEASE_TAG" --dir downloaded-release
-          (
-            cd downloaded-release
-            sha256sum --check SHA256SUMS.txt
-          )

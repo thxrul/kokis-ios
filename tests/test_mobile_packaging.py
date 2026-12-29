@@ -47,6 +47,7 @@ def _snapshot_tree(root: Path) -> dict[str, str]:
 
 
 class MobileIconsTests(unittest.TestCase):
+    @unittest.skipUnless(ANDROID_TEMPLATES.is_dir(), "Android templates live in thxrul/kokis-android")
     def test_android_adaptive_xmls_and_background_vector(self) -> None:
         res_dir = ANDROID_TEMPLATES / "res"
 
@@ -83,6 +84,7 @@ class MobileIconsTests(unittest.TestCase):
                 "@mipmap/ic_launcher_monochrome",
             )
 
+    @unittest.skipUnless(ANDROID_TEMPLATES.is_dir(), "Android templates live in thxrul/kokis-android")
     def test_android_density_pngs_dimensions_safe_zone_and_monochrome(self) -> None:
         res_dir = ANDROID_TEMPLATES / "res"
         for qualifier, legacy_px, adaptive_px in ANDROID_DENSITIES:
@@ -251,7 +253,8 @@ class MobileIconsTests(unittest.TestCase):
             )
 
             # Cross-platform template parity (handles ARM64 NEON / Apple zlib PNG encoding variance).
-            self._assert_matches_template(android_out_1, ANDROID_TEMPLATES / "res", "Android icons")
+            if ANDROID_TEMPLATES.is_dir():
+                self._assert_matches_template(android_out_1, ANDROID_TEMPLATES / "res", "Android icons")
             self._assert_matches_template(ios_out_1, IOS_TEMPLATES / "Assets.xcassets", "iOS AppIcons")
 
 
@@ -383,6 +386,7 @@ class ConfigureMobileProjectTests(unittest.TestCase):
         stale_icon.write_bytes(b"stale")
         return root
 
+    @unittest.skipUnless(ANDROID_TEMPLATES.is_dir(), "Android templates live in thxrul/kokis-android")
     def test_android_patch_and_idempotence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             android_dir = self._create_mock_android(Path(tmp) / "android")

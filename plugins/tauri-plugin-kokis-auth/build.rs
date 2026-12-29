@@ -5,7 +5,6 @@ fn main() {
         std::env::set_var("IPHONEOS_DEPLOYMENT_TARGET", "15.0");
     }
     tauri_plugin::Builder::new(COMMANDS)
-        .android_path("android")
         .ios_path("ios")
         .build();
 }
