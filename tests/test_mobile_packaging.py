@@ -288,6 +288,14 @@ class AppleManifestsAndTauriConfTests(unittest.TestCase):
         self.assertIs(overlay["UIFileSharingEnabled"], True)
         self.assertIs(overlay["LSSupportsOpeningDocumentsInPlace"], True)
         self.assertIs(overlay["ITSAppUsesNonExemptEncryption"], False)
+        overlay_manifest = overlay["UIApplicationSceneManifest"]
+        self.assertIs(overlay_manifest["UIApplicationSupportsMultipleScenes"], False)
+        overlay_scenes = overlay_manifest["UISceneConfigurations"][
+            "UIWindowSceneSessionRoleApplication"
+        ]
+        self.assertEqual(len(overlay_scenes), 1)
+        self.assertEqual(overlay_scenes[0]["UISceneConfigurationName"], "Default Configuration")
+        self.assertEqual(overlay_scenes[0]["UISceneDelegateClassName"], "TaoSceneDelegate")
 
         carplay = plistlib.loads((IOS_TEMPLATES / "Info.plist.carplay.overlay.xml").read_bytes())
         manifest = carplay["UIApplicationSceneManifest"]
@@ -461,10 +469,19 @@ class ConfigureMobileProjectTests(unittest.TestCase):
             self.assertIs(plist_data["UIFileSharingEnabled"], True)
             self.assertIs(plist_data["LSSupportsOpeningDocumentsInPlace"], True)
             self.assertIs(plist_data["ITSAppUsesNonExemptEncryption"], False)
-            # CarPlay must NOT be enabled by default
+            # Default merge configures TaoSceneDelegate for single-window UIScene lifecycle
+            # and does NOT enable CarPlay.
+            default_manifest = plist_data["UIApplicationSceneManifest"]
+            self.assertIs(default_manifest["UIApplicationSupportsMultipleScenes"], False)
+            self.assertEqual(
+                default_manifest["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"][0][
+                    "UISceneDelegateClassName"
+                ],
+                "TaoSceneDelegate",
+            )
             self.assertNotIn(
                 "CPTemplateApplicationSceneSessionRoleApplication",
-                plist_data["UIApplicationSceneManifest"]["UISceneConfigurations"],
+                default_manifest["UISceneConfigurations"],
             )
 
             self.assertEqual(
@@ -506,8 +523,12 @@ class ConfigureMobileProjectTests(unittest.TestCase):
             scene_manifest = plist_data["UIApplicationSceneManifest"]
             self.assertIs(scene_manifest["UIApplicationSupportsMultipleScenes"], True)
             configs = scene_manifest["UISceneConfigurations"]
-            # Existing phone window scene preserved
+            # Existing phone window scene preserved with TaoSceneDelegate
             self.assertEqual(len(configs["UIWindowSceneSessionRoleApplication"]), 1)
+            self.assertEqual(
+                configs["UIWindowSceneSessionRoleApplication"][0]["UISceneDelegateClassName"],
+                "TaoSceneDelegate",
+            )
             # CarPlay scene added
             carplay_scenes = configs["CPTemplateApplicationSceneSessionRoleApplication"]
             self.assertEqual(len(carplay_scenes), 1)

@@ -189,59 +189,86 @@ fn build_automotive_sections(core: &CoreState) -> Vec<AutomotiveSection> {
     ])
 }
 
+// Blocking native mobile plugin calls (which wait on DispatchQueue.main / Handler) must never
+// run synchronously on the WebView main thread.
 #[tauri::command]
-fn platform_haptic(app: tauri::AppHandle, style: String) -> Result<(), String> {
-    app.kokis_platform().trigger_haptic(&style)
+async fn platform_haptic(app: tauri::AppHandle, style: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.kokis_platform().trigger_haptic(&style))
+        .await
+        .map_err(|_| "Platform task failed".to_string())?
 }
 
 #[tauri::command]
-fn platform_system_appearance(app: tauri::AppHandle) -> Result<SystemAppearanceResponse, String> {
-    app.kokis_platform().get_system_appearance()
+async fn platform_system_appearance(
+    app: tauri::AppHandle,
+) -> Result<SystemAppearanceResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || app.kokis_platform().get_system_appearance())
+        .await
+        .map_err(|_| "Platform task failed".to_string())?
 }
 
 #[tauri::command]
-fn platform_set_system_bars(app: tauri::AppHandle, dark_icons: bool) -> Result<(), String> {
-    app.kokis_platform().set_system_bar_style(dark_icons)
+async fn platform_set_system_bars(app: tauri::AppHandle, dark_icons: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.kokis_platform().set_system_bar_style(dark_icons)
+    })
+    .await
+    .map_err(|_| "Platform task failed".to_string())?
 }
 
 #[tauri::command]
-fn platform_configure_liquid_glass(
+async fn platform_configure_liquid_glass(
     app: tauri::AppHandle,
     enabled: bool,
     style: String,
     bottom_inset_px: f64,
 ) -> Result<LiquidGlassResponse, String> {
-    app.kokis_platform()
-        .configure_liquid_glass(LiquidGlassRequest {
-            enabled,
-            style,
-            bottom_inset_px,
-        })
+    tauri::async_runtime::spawn_blocking(move || {
+        app.kokis_platform()
+            .configure_liquid_glass(LiquidGlassRequest {
+                enabled,
+                style,
+                bottom_inset_px,
+            })
+    })
+    .await
+    .map_err(|_| "Platform task failed".to_string())?
 }
 
 #[tauri::command]
-fn platform_set_can_go_back(app: tauri::AppHandle, can_go_back: bool) -> Result<(), String> {
-    app.kokis_platform().set_can_go_back(can_go_back)
+async fn platform_set_can_go_back(app: tauri::AppHandle, can_go_back: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.kokis_platform().set_can_go_back(can_go_back))
+        .await
+        .map_err(|_| "Platform task failed".to_string())?
 }
 
 #[tauri::command]
-fn platform_share_track(
+async fn platform_share_track(
     app: tauri::AppHandle,
     title: String,
     artist: String,
     url: String,
 ) -> Result<ShareTrackResponse, String> {
-    app.kokis_platform()
-        .share_track(ShareTrackRequest { title, artist, url })
+    tauri::async_runtime::spawn_blocking(move || {
+        app.kokis_platform()
+            .share_track(ShareTrackRequest { title, artist, url })
+    })
+    .await
+    .map_err(|_| "Platform task failed".to_string())?
 }
 
 #[tauri::command]
-fn platform_sync_automotive(
+async fn platform_sync_automotive(
     app: tauri::AppHandle,
     core: State<'_, Arc<CoreState>>,
 ) -> Result<(), String> {
-    let sections = build_automotive_sections(core.inner());
-    app.kokis_platform().sync_automotive_library(sections)
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let sections = build_automotive_sections(&core);
+        app.kokis_platform().sync_automotive_library(sections)
+    })
+    .await
+    .map_err(|_| "Platform task failed".to_string())?
 }
 
 struct Audio {
@@ -614,7 +641,7 @@ fn ensure_player_and_apply_fx<'a>(
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn with_mobile_engine<T>(
-    audio: &State<Arc<Audio>>,
+    audio: &Arc<Audio>,
     f: impl FnOnce(&MobileAudioEngine<tauri::Wry>) -> Result<T, String>,
 ) -> Result<T, String> {
     let guard = audio
@@ -787,25 +814,31 @@ fn play_sample(audio: State<Arc<Audio>>, core: State<Arc<CoreState>>) -> Result<
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn play_sample(
+async fn play_sample(
     app: tauri::AppHandle,
-    audio: State<Arc<Audio>>,
-    core: State<Arc<CoreState>>,
+    audio: State<'_, Arc<Audio>>,
+    core: State<'_, Arc<CoreState>>,
 ) -> Result<(), String> {
-    let _request = audio
-        .request
-        .try_lock()
-        .map_err(|_| "A track is already loading")?;
-    let sample = PathBuf::from(
-        std::env::var_os("KYUUTUBE_SPIKE_SAMPLE").ok_or("No local sample configured")?,
-    );
-    let fx = core.settings.get_audio_fx();
-    let mut guard = audio
-        .engine
-        .try_lock()
-        .map_err(|_| "Audio state unavailable")?;
-    let engine = ensure_mobile_engine_and_apply_fx(&app, &mut guard, &fx)?;
-    engine.load_file(&sample)
+    let audio = audio.inner().clone();
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _request = audio
+            .request
+            .try_lock()
+            .map_err(|_| "A track is already loading")?;
+        let sample = PathBuf::from(
+            std::env::var_os("KYUUTUBE_SPIKE_SAMPLE").ok_or("No local sample configured")?,
+        );
+        let fx = core.settings.get_audio_fx();
+        let mut guard = audio
+            .engine
+            .try_lock()
+            .map_err(|_| "Audio state unavailable")?;
+        let engine = ensure_mobile_engine_and_apply_fx(&app, &mut guard, &fx)?;
+        engine.load_file(&sample)
+    })
+    .await
+    .map_err(|_| "Audio task failed".to_string())?
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -816,8 +849,11 @@ fn pause(audio: State<Arc<Audio>>, paused: bool) -> Result<(), String> {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn pause(audio: State<Arc<Audio>>, paused: bool) -> Result<(), String> {
-    with_mobile_engine(&audio, |engine| engine.pause(paused))
+async fn pause(audio: State<'_, Arc<Audio>>, paused: bool) -> Result<(), String> {
+    let audio = audio.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_mobile_engine(&audio, |engine| engine.pause(paused)))
+        .await
+        .map_err(|_| "Audio task failed".to_string())?
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -828,8 +864,11 @@ fn seek(audio: State<Arc<Audio>>, seconds: f64) -> Result<(), String> {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn seek(audio: State<Arc<Audio>>, seconds: f64) -> Result<(), String> {
-    with_mobile_engine(&audio, |engine| engine.seek(seconds))
+async fn seek(audio: State<'_, Arc<Audio>>, seconds: f64) -> Result<(), String> {
+    let audio = audio.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_mobile_engine(&audio, |engine| engine.seek(seconds)))
+        .await
+        .map_err(|_| "Audio task failed".to_string())?
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -840,8 +879,11 @@ fn volume(audio: State<Arc<Audio>>, value: f64) -> Result<(), String> {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn volume(audio: State<Arc<Audio>>, value: f64) -> Result<(), String> {
-    with_mobile_engine(&audio, |engine| engine.volume(value))
+async fn volume(audio: State<'_, Arc<Audio>>, value: f64) -> Result<(), String> {
+    let audio = audio.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_mobile_engine(&audio, |engine| engine.volume(value)))
+        .await
+        .map_err(|_| "Audio task failed".to_string())?
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -852,8 +894,11 @@ fn set_mute(audio: State<Arc<Audio>>, muted: bool) -> Result<(), String> {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn set_mute(audio: State<Arc<Audio>>, muted: bool) -> Result<(), String> {
-    with_mobile_engine(&audio, |engine| engine.set_mute(muted))
+async fn set_mute(audio: State<'_, Arc<Audio>>, muted: bool) -> Result<(), String> {
+    let audio = audio.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || with_mobile_engine(&audio, |engine| engine.set_mute(muted)))
+        .await
+        .map_err(|_| "Audio task failed".to_string())?
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -865,9 +910,18 @@ fn snapshot(audio: State<Arc<Audio>>, core: State<Arc<CoreState>>) -> Result<Sna
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn snapshot(audio: State<Arc<Audio>>, core: State<Arc<CoreState>>) -> Result<Snapshot, String> {
-    pause_if_sleep_timer_expired(audio.inner(), core.inner());
-    with_mobile_engine(&audio, |engine| Ok(engine.snapshot()))
+async fn snapshot(
+    audio: State<'_, Arc<Audio>>,
+    core: State<'_, Arc<CoreState>>,
+) -> Result<Snapshot, String> {
+    let audio = audio.inner().clone();
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        pause_if_sleep_timer_expired(&audio, &core);
+        with_mobile_engine(&audio, |engine| Ok(engine.snapshot()))
+    })
+    .await
+    .map_err(|_| "Audio task failed".to_string())?
 }
 
 #[tauri::command]
@@ -1707,17 +1761,22 @@ fn stop_music(audio: State<Arc<Audio>>) -> Result<(), String> {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-fn stop_music(audio: State<Arc<Audio>>) -> Result<(), String> {
-    audio.generation.fetch_add(1, Ordering::SeqCst);
-    audio.cancelled.store(true, Ordering::SeqCst);
-    let engine = audio
-        .engine
-        .try_lock()
-        .map_err(|_| "Audio is busy; try stopping again")?;
-    if let Some(engine) = engine.as_ref() {
-        engine.stop()?;
-    }
-    Ok(())
+async fn stop_music(audio: State<'_, Arc<Audio>>) -> Result<(), String> {
+    let audio = audio.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        audio.generation.fetch_add(1, Ordering::SeqCst);
+        audio.cancelled.store(true, Ordering::SeqCst);
+        let engine = audio
+            .engine
+            .try_lock()
+            .map_err(|_| "Audio is busy; try stopping again")?;
+        if let Some(engine) = engine.as_ref() {
+            engine.stop()?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Audio task failed".to_string())?
 }
 
 // Queue commands
@@ -1785,34 +1844,46 @@ fn get_audio_fx(core: State<Arc<CoreState>>) -> AudioFxConfig {
 }
 
 #[tauri::command]
-fn set_audio_fx(
-    audio: State<Arc<Audio>>,
-    core: State<Arc<CoreState>>,
+async fn set_audio_fx(
+    audio: State<'_, Arc<Audio>>,
+    core: State<'_, Arc<CoreState>>,
     fx: AudioFxConfig,
 ) -> Result<AudioFxConfig, String> {
-    let saved = core.settings.set_audio_fx(fx)?;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Ok(guard) = audio.player.try_lock() {
-        if let Some(player) = guard.as_ref() {
-            player.apply_fx(&saved)?;
+    let audio = audio.inner().clone();
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = core.settings.set_audio_fx(fx)?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Ok(guard) = audio.player.try_lock() {
+            if let Some(player) = guard.as_ref() {
+                player.apply_fx(&saved)?;
+            }
         }
-    }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    if let Ok(guard) = audio.engine.try_lock() {
-        if let Some(engine) = guard.as_ref() {
-            engine.apply_fx(&saved)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Ok(guard) = audio.engine.try_lock() {
+            if let Some(engine) = guard.as_ref() {
+                engine.apply_fx(&saved)?;
+            }
         }
-    }
-    Ok(saved)
+        Ok(saved)
+    })
+    .await
+    .map_err(|_| "Audio FX task failed".to_string())?
 }
 
 #[tauri::command]
-fn sleep_timer_status(
-    audio: State<Arc<Audio>>,
-    core: State<Arc<CoreState>>,
-) -> SleepTimerStatus {
-    pause_if_sleep_timer_expired(audio.inner(), core.inner());
-    core.sleep_timer.status()
+async fn sleep_timer_status(
+    audio: State<'_, Arc<Audio>>,
+    core: State<'_, Arc<CoreState>>,
+) -> Result<SleepTimerStatus, String> {
+    let audio = audio.inner().clone();
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        pause_if_sleep_timer_expired(&audio, &core);
+        core.sleep_timer.status()
+    })
+    .await
+    .map_err(|_| "Sleep timer task failed".to_string())
 }
 
 #[tauri::command]
@@ -2544,26 +2615,32 @@ fn settings_get(core: State<Arc<CoreState>>) -> AppSettings {
 }
 
 #[tauri::command]
-fn settings_update(
-    audio: State<Arc<Audio>>,
-    core: State<Arc<CoreState>>,
+async fn settings_update(
+    audio: State<'_, Arc<Audio>>,
+    core: State<'_, Arc<CoreState>>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let saved = core.settings.update(settings)?;
-    let _ = core.downloads.set_quota_mb(saved.download_quota_mb);
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Ok(guard) = audio.player.try_lock() {
-        if let Some(player) = guard.as_ref() {
-            let _ = player.apply_fx(&saved.audio_fx);
+    let audio = audio.inner().clone();
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = core.settings.update(settings)?;
+        let _ = core.downloads.set_quota_mb(saved.download_quota_mb);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Ok(guard) = audio.player.try_lock() {
+            if let Some(player) = guard.as_ref() {
+                let _ = player.apply_fx(&saved.audio_fx);
+            }
         }
-    }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    if let Ok(guard) = audio.engine.try_lock() {
-        if let Some(engine) = guard.as_ref() {
-            let _ = engine.apply_fx(&saved.audio_fx);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Ok(guard) = audio.engine.try_lock() {
+            if let Some(engine) = guard.as_ref() {
+                let _ = engine.apply_fx(&saved.audio_fx);
+            }
         }
-    }
-    Ok(saved)
+        Ok(saved)
+    })
+    .await
+    .map_err(|_| "Settings task failed".to_string())?
 }
 
 #[tauri::command]
@@ -2572,25 +2649,31 @@ fn backup_export(core: State<Arc<CoreState>>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn backup_import(
-    audio: State<Arc<Audio>>,
-    core: State<Arc<CoreState>>,
+async fn backup_import(
+    audio: State<'_, Arc<Audio>>,
+    core: State<'_, Arc<CoreState>>,
     json: String,
 ) -> Result<BackupBundle, String> {
-    let bundle = core.import_backup(&json)?;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Ok(guard) = audio.player.try_lock() {
-        if let Some(player) = guard.as_ref() {
-            let _ = player.apply_fx(&bundle.settings.audio_fx);
+    let audio = audio.inner().clone();
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bundle = core.import_backup(&json)?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Ok(guard) = audio.player.try_lock() {
+            if let Some(player) = guard.as_ref() {
+                let _ = player.apply_fx(&bundle.settings.audio_fx);
+            }
         }
-    }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    if let Ok(guard) = audio.engine.try_lock() {
-        if let Some(engine) = guard.as_ref() {
-            let _ = engine.apply_fx(&bundle.settings.audio_fx);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Ok(guard) = audio.engine.try_lock() {
+            if let Some(engine) = guard.as_ref() {
+                let _ = engine.apply_fx(&bundle.settings.audio_fx);
+            }
         }
-    }
-    Ok(bundle)
+        Ok(bundle)
+    })
+    .await
+    .map_err(|_| "Backup import task failed".to_string())?
 }
 
 // Blocking network, native keyring, and browser callback work never runs on the UI thread.
@@ -3347,5 +3430,38 @@ mod tests {
         println!("PERF_BENCH_JSON:{report}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mobile_plugin_commands_are_async_off_main_thread() {
+        let src = include_str!("lib.rs");
+        let commands = [
+            "platform_haptic",
+            "platform_system_appearance",
+            "platform_set_system_bars",
+            "platform_configure_liquid_glass",
+            "platform_set_can_go_back",
+            "platform_share_track",
+            "platform_sync_automotive",
+            "set_audio_fx",
+            "sleep_timer_status",
+            "settings_update",
+            "backup_import",
+        ];
+        for name in commands {
+            let needle = format!("async fn {name}(");
+            assert!(
+                src.contains(&needle),
+                "command `{name}` must be `async fn` using spawn_blocking so iOS plugin dispatch cannot deadlock the main thread"
+            );
+        }
+        // Mobile cfg-gated audio commands must also be async fn.
+        for name in ["play_sample", "pause", "seek", "volume", "set_mute", "snapshot", "stop_music"] {
+            let marker = format!("async fn {name}(");
+            assert!(
+                src.contains(&marker),
+                "mobile command `{name}` must be `async fn` using spawn_blocking"
+            );
+        }
     }
 }

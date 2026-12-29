@@ -19,6 +19,25 @@
 	<!-- Allow users to open exported audio files in place directly from the iOS Files app. -->
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<!-- Adopt UIScene lifecycle explicitly so tao 0.37+ defers UIWindow creation until
+	     TaoSceneDelegate connects on iOS 26+ and satisfies the iOS 27 SDK static validator. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default Configuration</string>
+					<key>UISceneDelegateClassName</key>
+					<string>TaoSceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<!-- App uses only standard Apple/OS HTTPS encryption (exempt from export compliance). -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
