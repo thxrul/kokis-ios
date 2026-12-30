@@ -6,7 +6,7 @@
 
 use crate::{
     build_google_media_client, ChunkedRangeReader, RemoteMedia, StreamCacheTarget, StreamRefreshFn,
-    TeeCacheWriter,
+    TeeCacheWriter, STREAM_INITIAL_CHUNK_BYTES,
 };
 use std::{
     io::{Read, Write},
@@ -26,6 +26,34 @@ const UPSTREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const COPY_BUF_BYTES: usize = 64 * 1024;
 const TOKEN_BYTES: usize = 16;
 
+type CachedInitialChunk = Option<(Vec<u8>, Option<u64>)>;
+
+fn stream_content_type_and_ext(mime: Option<&str>) -> (&'static str, &'static str) {
+    match mime.unwrap_or("audio/mp4") {
+        "audio/mp4" => ("audio/mp4", "m4a"),
+        "audio/aac" => ("audio/aac", "aac"),
+        "audio/mpeg" => ("audio/mpeg", "mp3"),
+        "audio/webm" => ("audio/webm", "webm"),
+        "audio/ogg" => ("audio/ogg", "ogg"),
+        _ => ("audio/mp4", "m4a"),
+    }
+}
+
+fn parse_stream_seq(seq_str: &str) -> Option<u64> {
+    let num_str = if let Some((stem, ext)) = seq_str.split_once('.') {
+        if ext.contains('.') || !matches!(ext, "m4a" | "mp4" | "aac" | "mp3" | "webm" | "ogg") {
+            return None;
+        }
+        stem
+    } else {
+        seq_str
+    };
+    if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    num_str.parse::<u64>().ok()
+}
+
 #[derive(Debug, Clone)]
 pub struct ProxiedStream {
     pub url: String,
@@ -38,6 +66,8 @@ struct ActiveProxyEntry {
     source: zeroize::Zeroizing<String>,
     user_agent: Option<String>,
     content_length: Option<u64>,
+    content_type: &'static str,
+    initial_chunk: Arc<Mutex<CachedInitialChunk>>,
     expires_at: SystemTime,
     refresh: Option<StreamRefreshFn>,
     refresh_count: usize,
@@ -63,6 +93,8 @@ impl ActiveProxyEntry {
             source: self.source.clone(),
             user_agent: self.user_agent.clone(),
             content_length: self.content_length,
+            content_type: self.content_type,
+            initial_chunk: self.initial_chunk.clone(),
             expires_at: self.expires_at,
             refresh: self.refresh.clone(),
             refresh_count: self.refresh_count,
@@ -83,6 +115,8 @@ struct ReaderSnapshot {
     source: zeroize::Zeroizing<String>,
     user_agent: Option<String>,
     content_length: Option<u64>,
+    content_type: &'static str,
+    initial_chunk: Arc<Mutex<CachedInitialChunk>>,
     expires_at: SystemTime,
     refresh: Option<StreamRefreshFn>,
     refresh_count: usize,
@@ -208,6 +242,7 @@ impl LoopbackStreamProxy {
             return Err("Media address expired; choose the track again".into());
         }
         let active = media.active_stream(refresh, Some(self.state.stream_error.clone()), cache_target);
+        let (content_type, ext) = stream_content_type_and_ext(active.mime_type.as_deref());
         let cache_tee = active
             .cache_target
             .and_then(TeeCacheWriter::new)
@@ -218,6 +253,8 @@ impl LoopbackStreamProxy {
             source: active.source,
             user_agent: active.user_agent,
             content_length: active.content_length,
+            content_type,
+            initial_chunk: Arc::new(Mutex::new(None)),
             expires_at: active.expires_at,
             refresh: active.refresh,
             refresh_count: 0,
@@ -240,7 +277,10 @@ impl LoopbackStreamProxy {
             old.cancel();
         }
 
-        let url = format!("http://127.0.0.1:{}/stream/{}/{seq}", self.port, self.state.token);
+        let url = format!(
+            "http://127.0.0.1:{}/stream/{}/{seq}.{ext}",
+            self.port, self.state.token
+        );
         Ok(ProxiedStream {
             url,
             seq,
@@ -541,7 +581,7 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ProxyState>) {
         }
     };
 
-    let Ok(seq) = seq_str.parse::<u64>() else {
+    let Some(seq) = parse_stream_seq(seq_str) else {
         let _ = send_simple_response(&mut stream, "404 Not Found", b"Not found", &[], is_head);
         return;
     };
@@ -562,6 +602,25 @@ fn handle_connection(mut stream: TcpStream, state: Arc<ProxyState>) {
     } else {
         handle_get(&mut stream, &state, snap, parsed_range);
     }
+}
+
+fn cache_initial_chunk(slot: &Arc<Mutex<CachedInitialChunk>>, reader: &ChunkedRangeReader) {
+    if reader.is_cancelled()
+        || reader.buf_start != 0
+        || reader.buf.is_empty()
+        || reader.buf.len() > STREAM_INITIAL_CHUNK_BYTES as usize
+    {
+        return;
+    }
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((reader.buf.clone(), reader.total_size));
+    }
+}
+
+fn load_cached_initial_chunk(
+    slot: &Arc<Mutex<CachedInitialChunk>>,
+) -> Option<(Vec<u8>, Option<u64>)> {
+    slot.lock().ok().and_then(|guard| guard.clone())
 }
 
 fn make_reader(state: &ProxyState, snap: &ReaderSnapshot) -> ChunkedRangeReader {
@@ -589,6 +648,11 @@ fn handle_head(
 ) {
     let mut total_size = snap.content_length;
     if total_size.is_none() {
+        if let Some((_, cached_total)) = load_cached_initial_chunk(&snap.initial_chunk) {
+            total_size = cached_total;
+        }
+    }
+    if total_size.is_none() {
         let initial_rc = snap.refresh_count;
         let mut reader = make_reader(state, &snap);
         if reader.fetch_chunk(0).is_err() {
@@ -603,13 +667,14 @@ fn handle_head(
             }
             return;
         }
+        cache_initial_chunk(&snap.initial_chunk, &reader);
         state.sync_reader_state(snap.seq, &reader, initial_rc);
         total_size = reader.total_size;
     }
 
     match parsed_range {
         ParsedRange::None => {
-            let _ = send_stream_headers(stream, "200 OK", None, total_size);
+            let _ = send_stream_headers(stream, "200 OK", None, total_size, snap.content_type);
         }
         ParsedRange::Spec(spec) => {
             let Ok((start, end_opt)) = resolve_range(spec, total_size) else {
@@ -623,6 +688,7 @@ fn handle_head(
                 "206 Partial Content",
                 Some(&content_range),
                 content_length,
+                snap.content_type,
             );
         }
         ParsedRange::Invalid => send_416(stream, total_size, true),
@@ -654,19 +720,27 @@ fn handle_get(
             } else {
                 match spec {
                     ByteRangeSpec::Suffix { .. } => {
-                        if reader.fetch_chunk(0).is_err() {
-                            if !reader.is_cancelled() {
-                                let _ = send_simple_response(
-                                    stream,
-                                    "502 Bad Gateway",
-                                    b"Upstream media stream unavailable",
-                                    &[],
-                                    false,
-                                );
-                            }
-                            return;
+                        if let Some((_, cached_total)) =
+                            load_cached_initial_chunk(&snap.initial_chunk)
+                        {
+                            reader.total_size = reader.total_size.or(cached_total);
                         }
-                        state.sync_reader_state(snap.seq, &reader, initial_rc);
+                        if reader.total_size.is_none() {
+                            if reader.fetch_chunk(0).is_err() {
+                                if !reader.is_cancelled() {
+                                    let _ = send_simple_response(
+                                        stream,
+                                        "502 Bad Gateway",
+                                        b"Upstream media stream unavailable",
+                                        &[],
+                                        false,
+                                    );
+                                }
+                                return;
+                            }
+                            cache_initial_chunk(&snap.initial_chunk, &reader);
+                            state.sync_reader_state(snap.seq, &reader, initial_rc);
+                        }
                         let Ok((start, end_opt)) = resolve_range(spec, reader.total_size) else {
                             send_416(stream, reader.total_size, false);
                             return;
@@ -681,19 +755,57 @@ fn handle_get(
     };
 
     reader.seek_to(requested_start);
-    let fetched = match reader.fetch_chunk(requested_start) {
-        Ok(n) => n,
-        Err(_) => {
-            if !reader.is_cancelled() {
-                let _ = send_simple_response(
-                    stream,
-                    "502 Bad Gateway",
-                    b"Upstream media stream unavailable",
-                    &[],
-                    false,
-                );
+    let fetched = if requested_start == 0 {
+        if let Some((cached_buf, cached_total)) = load_cached_initial_chunk(&snap.initial_chunk) {
+            reader.buf_start = 0;
+            reader.buf = cached_buf;
+            if reader.total_size.is_none() {
+                reader.total_size = cached_total;
             }
-            return;
+            if let Some(tee) = &reader.cache_tee {
+                if !reader.is_cancelled() {
+                    if let Ok(mut guard) = tee.lock() {
+                        guard.record_chunk(0, &reader.buf);
+                        guard.finish_if_complete(reader.total_size, false);
+                    }
+                }
+            }
+            reader.buf.len()
+        } else {
+            match reader.fetch_chunk(0) {
+                Ok(n) => {
+                    cache_initial_chunk(&snap.initial_chunk, &reader);
+                    n
+                }
+                Err(_) => {
+                    if !reader.is_cancelled() {
+                        let _ = send_simple_response(
+                            stream,
+                            "502 Bad Gateway",
+                            b"Upstream media stream unavailable",
+                            &[],
+                            false,
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+    } else {
+        match reader.fetch_chunk(requested_start) {
+            Ok(n) => n,
+            Err(_) => {
+                if !reader.is_cancelled() {
+                    let _ = send_simple_response(
+                        stream,
+                        "502 Bad Gateway",
+                        b"Upstream media stream unavailable",
+                        &[],
+                        false,
+                    );
+                }
+                return;
+            }
         }
     };
     state.sync_reader_state(snap.seq, &reader, initial_rc);
@@ -720,10 +832,11 @@ fn handle_get(
             "206 Partial Content"
         };
         let cr_opt = (status == "206 Partial Content").then_some(content_range.as_str());
-        if send_stream_headers(stream, status, cr_opt, content_length).is_err() {
+        if send_stream_headers(stream, status, cr_opt, content_length, snap.content_type).is_err()
+        {
             return;
         }
-    } else if send_stream_headers(stream, "200 OK", None, total_size).is_err() {
+    } else if send_stream_headers(stream, "200 OK", None, total_size, snap.content_type).is_err() {
         return;
     }
 
@@ -790,9 +903,10 @@ fn send_stream_headers(
     status: &str,
     content_range: Option<&str>,
     content_length: Option<u64>,
+    content_type: &str,
 ) -> std::io::Result<()> {
     let mut header = format!(
-        "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Type: audio/mp4\r\nCache-Control: no-store\r\nConnection: close\r\n"
+        "HTTP/1.1 {status}\r\nAccept-Ranges: bytes\r\nContent-Type: {content_type}\r\nCache-Control: no-store\r\nConnection: close\r\n"
     );
     if let Some(cr) = content_range {
         header.push_str("Content-Range: ");
@@ -900,11 +1014,16 @@ mod tests {
         }
     }
 
-    fn spawn_range_upstream(payload: Arc<Vec<u8>>, require_path: Option<&'static str>) -> (SocketAddr, Arc<AtomicBool>, JoinHandle<()>) {
+    fn spawn_range_upstream_with_counter(
+        payload: Arc<Vec<u8>>,
+        require_path: Option<&'static str>,
+    ) -> (SocketAddr, Arc<AtomicBool>, Arc<AtomicUsize>, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_clone = requests.clone();
         let handle = thread::spawn(move || {
             while !stop_clone.load(Ordering::SeqCst) {
                 let Ok((mut stream, _)) = listener.accept() else {
@@ -919,6 +1038,7 @@ mod tests {
                 if n == 0 {
                     continue;
                 }
+                requests_clone.fetch_add(1, Ordering::SeqCst);
                 let req_str = String::from_utf8_lossy(&req_buf[..n]);
                 let first_line = req_str.lines().next().unwrap_or("");
                 if let Some(required) = require_path {
@@ -967,6 +1087,15 @@ mod tests {
                 }
             }
         });
+        (addr, stop, requests, handle)
+    }
+
+    fn spawn_range_upstream(
+        payload: Arc<Vec<u8>>,
+        require_path: Option<&'static str>,
+    ) -> (SocketAddr, Arc<AtomicBool>, JoinHandle<()>) {
+        let (addr, stop, _requests, handle) =
+            spawn_range_upstream_with_counter(payload, require_path);
         (addr, stop, handle)
     }
 
@@ -1003,6 +1132,7 @@ mod tests {
         );
         let stream = proxy.register_stream(&media, None, None).unwrap();
         assert!(stream.url.starts_with("http://127.0.0.1:"));
+        assert!(stream.url.ends_with(".m4a"), "expected .m4a suffix: {}", stream.url);
         assert_eq!(stream.content_length, Some(4096));
 
         // 1. Full GET
@@ -1057,6 +1187,47 @@ mod tests {
         assert_eq!(head_416.status, 416);
         assert_eq!(head_416.header("content-range"), Some("bytes */4096"));
         assert!(head_416.body.is_empty());
+
+        drop(proxy);
+        stop_upstream(addr, &stop, srv);
+    }
+
+    #[test]
+    fn proxy_emits_mime_content_type_rejects_bad_ext_and_caches_initial_chunk() {
+        let payload: Arc<Vec<u8>> = Arc::new((0..4096).map(|i| (i % 233) as u8).collect());
+        let (addr, stop, requests, srv) = spawn_range_upstream_with_counter(payload.clone(), None);
+
+        let proxy = LoopbackStreamProxy::start().unwrap();
+        let webm_media = test_media(
+            format!("http://{addr}/videoplayback?expire=9999999999"),
+            Some(payload.len() as u64),
+        )
+        .with_mime_type(Some("audio/webm; codecs=\"opus\"".into()));
+        let stream = proxy.register_stream(&webm_media, None, None).unwrap();
+        assert!(stream.url.ends_with(".webm"), "expected .webm suffix: {}", stream.url);
+
+        // Two requests starting at byte 0 only hit upstream once.
+        let probe = send_raw_http(&stream.url, "GET", &[("Range", "bytes=0-1")]);
+        assert_eq!(probe.status, 206);
+        assert_eq!(probe.header("content-type"), Some("audio/webm"));
+        assert_eq!(probe.body, payload[..2]);
+
+        let replay = send_raw_http(&stream.url, "GET", &[("Range", "bytes=0-100")]);
+        assert_eq!(replay.status, 206);
+        assert_eq!(replay.header("content-type"), Some("audio/webm"));
+        assert_eq!(replay.body, payload[..101]);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+        // Extensionless legacy path still resolves, while bad suffixes return 404.
+        let base_url = stream.url.strip_suffix(".webm").unwrap();
+        assert_eq!(send_raw_http(base_url, "HEAD", &[]).status, 200);
+        for bad_ext in [".html", "..m4a", ".m4a.txt"] {
+            assert_eq!(
+                send_raw_http(&format!("{base_url}{bad_ext}"), "GET", &[]).status,
+                404,
+                "expected 404 for {bad_ext}"
+            );
+        }
 
         drop(proxy);
         stop_upstream(addr, &stop, srv);

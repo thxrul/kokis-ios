@@ -115,11 +115,27 @@ public func isAllowedLoopbackURL(_ raw: String) -> URL? {
   guard !segments.isEmpty else {
     return nil
   }
-  for segment in segments {
+  let allowedExtensions: Set<String> = ["m4a", "mp4", "aac", "mp3", "webm", "ogg"]
+  let lastIndex = segments.count - 1
+  for (index, segment) in segments.enumerated() {
     if segment.isEmpty || segment == "." || segment == ".." {
       return nil
     }
-    for scalar in segment.unicodeScalars {
+    let stem: Substring
+    if index == lastIndex, let dotIndex = segment.firstIndex(of: ".") {
+      let extStart = segment.index(after: dotIndex)
+      let ext = String(segment[extStart...])
+      if ext.contains(".") || !allowedExtensions.contains(ext) {
+        return nil
+      }
+      stem = segment[..<dotIndex]
+    } else {
+      stem = segment
+    }
+    if stem.isEmpty {
+      return nil
+    }
+    for scalar in stem.unicodeScalars {
       let ok =
         (scalar.value >= 0x30 && scalar.value <= 0x39) // 0-9
         || (scalar.value >= 0x41 && scalar.value <= 0x5A) // A-Z

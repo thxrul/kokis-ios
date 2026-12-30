@@ -33,6 +33,7 @@
   const ICON_PLAYLIST_ADD = ['M3 6h12M3 11h12M3 16h8M18 11v8M14 15h8'];
   const ICON_DOWNLOAD = ['M12 3v12m0 0l-4-4m4 4l4-4M4 19h16'];
   const ICON_PIN = ['M16 3l5 5-4 1-4 4 2 5-2 2-4-5-5 4 4-5-5-4 2-2 5 2 4-4 1-4z'];
+  const ICON_MORE = ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'];
   const VALID_DENSITY = new Set(['compact', 'comfortable', 'spacious']);
   const VALID_ROUNDNESS = new Set(['sharp', 'balanced', 'expressive']);
   const VALID_PLAYER_STYLE = new Set(['docked', 'floating']);
@@ -41,7 +42,6 @@
   const VALID_LYRICS_SIZES = new Set(['small', 'medium', 'large', 'xlarge']);
   const VALID_LYRICS_ALIGNS = new Set(['left', 'center']);
   const VALID_MOTION = new Set(['system', 'reduced']);
-  const VALID_SCRUBBERS = new Set(['squiggly', 'gentle', 'straight']);
   const VALID_FULLSCREEN_ART_STYLES = new Set(['blended', 'framed']);
   const CUSTOM_DEFAULTS = {
     theme: 'dark',
@@ -51,7 +51,7 @@
     dynamic_colors: false,
     animated_covers: true,
     fullscreen_art_style: 'blended',
-    scrubber_style: 'squiggly',
+    scrubber_style: 'straight',
     blur_intensity: 'balanced',
     blur_custom_px: 14,
     background_brightness: 100,
@@ -1282,7 +1282,7 @@
     const rawHue = settingsState.accent_hue;
     const hasAccentHue = rawHue !== null && rawHue !== undefined && Number.isFinite(Number(rawHue));
     const accentHue = hasAccentHue ? ((Math.round(Number(rawHue)) % 360) + 360) % 360 : null;
-    const scrubber = VALID_SCRUBBERS.has(settingsState.scrubber_style) ? settingsState.scrubber_style : 'squiggly';
+    const scrubber = 'straight';
     const blur = VALID_BLUR.has(settingsState.blur_intensity) ? settingsState.blur_intensity : 'balanced';
     const rawCustomBlur = Number(settingsState.blur_custom_px);
     const blurCustomPx = Number.isFinite(rawCustomBlur) ? Math.max(0, Math.min(80, Math.round(rawCustomBlur))) : 14;
@@ -1416,7 +1416,6 @@
     updatePressedGroup('contrast-group', 'contrastChoice', contrast);
     updatePressedGroup('design-system-group', 'designChoice', getStoredDesignPreference());
     updatePressedGroup('palette-group', 'paletteChoice', accentHue === null ? palette : '__custom__');
-    updatePressedGroup('scrubber-style-group', 'scrubberChoice', scrubber);
     updatePressedGroup('bg-style-group', 'bgStyleChoice', bgStyle);
     updatePressedGroup('blur-intensity-group', 'blurChoice', blur);
     updatePressedGroup('glass-translucency-group', 'glassChoice', glass);
@@ -1998,28 +1997,39 @@
     return [
       {
         iconPaths: ICON_PLAY_NEXT,
+        className: 'icon-btn track-action-icon track-inline-action',
         title: 'Play next',
         ariaLabel: `Play next: ${qTrack.title}`,
         onClick: () => addToQueue(qTrack, true),
       },
       {
         iconPaths: ICON_QUEUE_ADD,
+        className: 'icon-btn track-action-icon track-inline-action',
         title: 'Add to queue',
         ariaLabel: `Add to queue: ${qTrack.title}`,
         onClick: () => addToQueue(qTrack, false),
       },
       {
         iconPaths: ICON_PLAYLIST_ADD,
+        className: 'icon-btn track-action-icon track-inline-action',
         title: 'Add to local playlist',
         ariaLabel: `Add to playlist: ${qTrack.title}`,
         onClick: () => openPlaylistPicker(qTrack),
       },
       {
         iconPaths: ICON_DOWNLOAD,
+        className: 'icon-btn track-action-icon track-inline-action',
         title: 'Download offline',
         ariaLabel: `Download offline: ${qTrack.title}`,
         downloadId: qTrack.id,
         onClick: () => triggerDownload(qTrack.id, qTrack.title),
+      },
+      {
+        iconPaths: ICON_MORE,
+        className: 'icon-btn track-action-icon track-more-btn',
+        title: 'More actions',
+        ariaLabel: `More actions: ${qTrack.title}`,
+        onClick: (event) => openTrackContextMenu(event, qTrack, { source: 'track', anchor: event?.currentTarget }),
       },
     ];
   }
@@ -3203,6 +3213,18 @@
       await addToQueue(track, true);
       return;
     }
+    if (action === 'add-queue') {
+      await addToQueue(track, false);
+      return;
+    }
+    if (action === 'add-playlist') {
+      openPlaylistPicker(track);
+      return;
+    }
+    if (action === 'download') {
+      await triggerDownload(track.id, track.title);
+      return;
+    }
     if (action === 'remove-queue') {
       if (state.queueIndex < 0) return;
       try {
@@ -3345,8 +3367,9 @@
     const items = getContextMenuItems(menu);
     for (const btn of items) {
       const action = (btn.dataset && btn.dataset.ctxAction) || btn.getAttribute?.('data-ctx-action');
-      if (action === 'play-next') btn.disabled = false;
-      else if (action === 'remove-queue') btn.disabled = queueIndex < 0;
+      if (action === 'play-next' || action === 'add-queue' || action === 'add-playlist' || action === 'download') {
+        btn.disabled = false;
+      } else if (action === 'remove-queue') btn.disabled = queueIndex < 0;
       else if (action === 'remove-playlist') btn.disabled = !playlistId || playlistIndex < 0;
       else if (action === 'open-artist') btn.disabled = !(hasArtist || hasArtistLoose);
       else if (action === 'open-album') btn.disabled = !hasAlbum;
@@ -3359,8 +3382,12 @@
     const vw = (typeof window.innerWidth === 'number' && window.innerWidth > 0) ? window.innerWidth : 1280;
     const vh = (typeof window.innerHeight === 'number' && window.innerHeight > 0) ? window.innerHeight : 720;
     const pad = 8;
-    const rawX = Number(event?.clientX) || 0;
-    const rawY = Number(event?.clientY) || 0;
+    const rawEventX = Number(event?.clientX) || 0;
+    const rawEventY = Number(event?.clientY) || 0;
+    const anchorRect = meta.anchor?.getBoundingClientRect?.()
+      || (rawEventX === 0 && rawEventY === 0 ? event?.currentTarget?.getBoundingClientRect?.() : null);
+    const rawX = anchorRect ? (anchorRect.right - menuW) : rawEventX;
+    const rawY = anchorRect ? (anchorRect.bottom + 6) : rawEventY;
     const x = Math.max(pad, Math.min(rawX, Math.max(pad, vw - menuW - pad)));
     const y = Math.max(pad, Math.min(rawY, Math.max(pad, vh - menuH - pad)));
     menu.style?.setProperty?.('--ctx-x', `${Math.round(x)}px`);
@@ -5715,7 +5742,6 @@
         btn.onclick = () => { setDesignPreference(choice); };
       }
     }
-    bindChoiceGroup('scrubber-style-group', 'scrubberChoice', 'scrubber_style');
     const disableDynamicColorsForManualPick = () => {
       if (settingsState.dynamic_colors || dynamicAccentState !== null) {
         settingsState.dynamic_colors = false;

@@ -3928,6 +3928,10 @@ button.download-direct-btn {
   flex-shrink: 0;
 }
 
+.track-more-btn {
+  display: none;
+}
+
 /* Stats Grid */
 .stats-grid {
   display: grid;

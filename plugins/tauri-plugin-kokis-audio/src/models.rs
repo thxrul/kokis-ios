@@ -243,9 +243,25 @@ pub fn validate_loopback_stream_url(url: &str) -> Result<(), String> {
     if rest.is_empty() {
         return Err("Loopback stream URL must include a stream token".into());
     }
-    for segment in rest.split('/') {
-        if segment.is_empty()
-            || !segment
+    let segments: Vec<&str> = rest.split('/').collect();
+    let last_idx = segments.len() - 1;
+    for (idx, segment) in segments.into_iter().enumerate() {
+        let stem = if idx == last_idx {
+            if let Some((before_dot, after_dot)) = segment.split_once('.') {
+                if after_dot.contains('.')
+                    || !matches!(after_dot, "m4a" | "mp4" | "aac" | "mp3" | "webm" | "ogg")
+                {
+                    return Err("Loopback stream URL contains an invalid file extension".into());
+                }
+                before_dot
+            } else {
+                segment
+            }
+        } else {
+            segment
+        };
+        if stem.is_empty()
+            || !stem
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {

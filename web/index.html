@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark" data-contrast="standard" data-palette="violet" data-design="material3" data-roundness="balanced" data-scrubber="squiggly">
+<html lang="en" data-theme="dark" data-contrast="standard" data-palette="violet" data-design="material3" data-roundness="balanced" data-scrubber="straight">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -439,33 +439,6 @@
                   <button class="chip hue-chip" type="button" data-hue-preset="330"><span class="hue-dot hue-dot--magenta" aria-hidden="true"></span>Magenta</button>
                 </div>
               </div>
-            </div>
-            <p class="muted">Audio scrubber style</p>
-            <div id="scrubber-style-group" class="scrubber-style-grid" role="group" aria-label="Audio scrubber style">
-              <button class="scrubber-option" type="button" data-scrubber-choice="squiggly" aria-pressed="true">
-                <svg class="scrubber-preview-svg" viewBox="0 0 120 20" aria-hidden="true">
-                  <path class="preview-active" d="M 4 10 Q 10 2 16 10 T 28 10 T 40 10 T 52 10 T 64 10"/>
-                  <rect class="preview-thumb" x="69" y="3" width="4" height="14" rx="2"/>
-                  <line class="preview-track" x1="78" y1="10" x2="116" y2="10"/>
-                </svg>
-                <span class="scrubber-option-label">Squiggly</span>
-              </button>
-              <button class="scrubber-option" type="button" data-scrubber-choice="gentle" aria-pressed="false">
-                <svg class="scrubber-preview-svg" viewBox="0 0 120 20" aria-hidden="true">
-                  <path class="preview-active" d="M 4 10 Q 10 6 16 10 T 28 10 T 40 10 T 52 10 T 64 10"/>
-                  <rect class="preview-thumb" x="69" y="3" width="4" height="14" rx="2"/>
-                  <line class="preview-track" x1="78" y1="10" x2="116" y2="10"/>
-                </svg>
-                <span class="scrubber-option-label">Gentle wave</span>
-              </button>
-              <button class="scrubber-option" type="button" data-scrubber-choice="straight" aria-pressed="false">
-                <svg class="scrubber-preview-svg" viewBox="0 0 120 20" aria-hidden="true">
-                  <line class="preview-active" x1="4" y1="10" x2="64" y2="10"/>
-                  <rect class="preview-thumb" x="69" y="3" width="4" height="14" rx="2"/>
-                  <line class="preview-track" x1="78" y1="10" x2="116" y2="10"/>
-                </svg>
-                <span class="scrubber-option-label">Straight</span>
-              </button>
             </div>
             <p class="muted">Background style</p>
             <div id="bg-style-group" class="segmented-row" role="group" aria-label="Background style">
@@ -1014,6 +987,18 @@
     <button class="md3-context-menu-item" type="button" role="menuitem" data-ctx-action="play-next">
       <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 10h12M3 14h8M17 12l5 3.5-5 3.5V12z"/></svg>
       <span>Play next</span>
+    </button>
+    <button class="md3-context-menu-item" type="button" role="menuitem" data-ctx-action="add-queue">
+      <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 10h12M3 14h8M15 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 0v-6l4-1M19 4v6M16 7h6"/></svg>
+      <span>Add to queue</span>
+    </button>
+    <button class="md3-context-menu-item" type="button" role="menuitem" data-ctx-action="add-playlist">
+      <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 11h12M3 16h8M18 11v8M14 15h8"/></svg>
+      <span>Add to playlist</span>
+    </button>
+    <button class="md3-context-menu-item" type="button" role="menuitem" data-ctx-action="download">
+      <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+      <span>Download offline</span>
     </button>
     <button class="md3-context-menu-item md3-context-menu-item--danger" type="button" role="menuitem" data-ctx-action="remove-queue">
       <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 10h10M3 14h8M15 13l6 6M21 13l-6 6"/></svg>

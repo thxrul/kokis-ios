@@ -36,6 +36,7 @@ public final class KokisAudioEngine {
   private let nowPlaying = KokisNowPlayingManager()
 
   private var currentItem: AVPlayerItem?
+  private var currentAsset: AVURLAsset?
   private var currentMetadata: NowPlayingMetadata?
   private var currentFx = ApplyFxArgs()
   private var loadGeneration: UInt64 = 0
@@ -81,6 +82,11 @@ public final class KokisAudioEngine {
   /// Wires lockscreen / Control Center / Dynamic Island / AirPods remote commands to the plugin.
   public func setRemoteActionHandler(_ handler: @escaping RemoteActionHandler) {
     nowPlaying.registerRemoteCommands(handler: handler)
+  }
+
+  /// Returns whether any real-time `MTAudioProcessingTap` DSP stage is currently enabled.
+  static func needsAudioTap(for fx: ApplyFxArgs) -> Bool {
+    return fx.eqEnabled || fx.normalize || fx.skipSilence
   }
 
   // MARK: - Playback Commands
@@ -141,6 +147,7 @@ public final class KokisAudioEngine {
       self.player.pause()
       self.player.removeAllItems()
       self.currentItem = nil
+      self.currentAsset = nil
       self.currentMetadata = nil
       self.isPaused = true
       self.eofReached = false
@@ -247,6 +254,9 @@ public final class KokisAudioEngine {
 
       if let item = self.currentItem {
         item.audioTimePitchAlgorithm = self.timePitchAlgorithmOnMain(for: sanitized)
+        if let asset = self.currentAsset {
+          self.syncAudioTapOnMain(for: item, asset: asset, generation: self.loadGeneration)
+        }
         let rate = self.effectivePlaybackRateOnMain()
         if !self.isPaused && !self.eofReached {
           self.playAtRateOnMain(rate)
@@ -289,6 +299,7 @@ public final class KokisAudioEngine {
     player.pause()
     player.removeAllItems()
     currentItem = nil
+    currentAsset = nil
     eofReached = false
     streamError = nil
     wasPlayingBeforeInterruption = false
@@ -303,6 +314,7 @@ public final class KokisAudioEngine {
     item.audioTimePitchAlgorithm = timePitchAlgorithmOnMain(for: currentFx)
 
     currentItem = item
+    currentAsset = asset
     if let metadata = metadata {
       currentMetadata = metadata
     }
@@ -313,16 +325,7 @@ public final class KokisAudioEngine {
     player.isMuted = isMuted
     player.insert(item, after: nil)
 
-    // Attach real-time MTAudioProcessingTap audioMix asynchronously once tracks load.
-    Task { [weak self] in
-      guard let self = self else { return }
-      if let mix = await KokisAudioFxTap.makeAudioMixAsync(for: asset, state: self.fxState) {
-        await MainActor.run {
-          guard self.loadGeneration == generation, self.currentItem === item else { return }
-          item.audioMix = mix
-        }
-      }
-    }
+    syncAudioTapOnMain(for: item, asset: asset, generation: generation)
 
     let rate: Float
     if startPaused {
@@ -348,6 +351,35 @@ public final class KokisAudioEngine {
         duration: currentDurationSecondsOnMain(),
         rate: rate
       )
+    }
+  }
+
+  private func syncAudioTapOnMain(
+    for item: AVPlayerItem,
+    asset: AVURLAsset,
+    generation: UInt64
+  ) {
+    guard Self.needsAudioTap(for: currentFx) else {
+      if item.audioMix != nil {
+        item.audioMix = nil
+      }
+      return
+    }
+    guard item.audioMix == nil else { return }
+    // Attach real-time MTAudioProcessingTap audioMix asynchronously only when DSP is enabled.
+    Task { [weak self] in
+      guard let self = self else { return }
+      if let mix = await KokisAudioFxTap.makeAudioMixAsync(for: asset, state: self.fxState) {
+        await MainActor.run {
+          guard self.loadGeneration == generation,
+            self.currentItem === item,
+            Self.needsAudioTap(for: self.currentFx)
+          else {
+            return
+          }
+          item.audioMix = mix
+        }
+      }
     }
   }
 
@@ -384,11 +416,34 @@ public final class KokisAudioEngine {
   private func playAtRateOnMain(_ rate: Float) {
     if #available(iOS 16.0, *) {
       player.defaultRate = rate
+      player.play()
+    } else {
+      player.play()
+      if abs(rate - 1.0) > 0.001 {
+        player.rate = rate
+      }
     }
-    player.play()
-    if abs(player.rate - rate) > 0.001 {
-      player.rate = rate
+  }
+
+  private static func formatPlaybackError(
+    _ error: Error?,
+    item: AVPlayerItem,
+    fallback: String
+  ) -> String {
+    var message: String
+    if let nsError = error as NSError? {
+      message = "\(nsError.localizedDescription) [\(nsError.domain) \(nsError.code)]"
+      if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+        message +=
+          " (underlying: \(underlying.domain) \(underlying.code) \(underlying.localizedDescription))"
+      }
+    } else {
+      message = fallback
     }
+    if let comment = item.errorLog()?.events.last?.errorComment, !comment.isEmpty {
+      message += " — \(comment)"
+    }
+    return message
   }
 
   private func currentPositionSecondsOnMain() -> Double? {
@@ -420,13 +475,20 @@ public final class KokisAudioEngine {
         switch observed.status {
         case .readyToPlay:
           let rate: Float = self.isPaused ? 0.0 : self.effectivePlaybackRateOnMain()
+          if !self.isPaused && self.player.timeControlStatus == .paused {
+            self.playAtRateOnMain(rate)
+          }
           self.nowPlaying.updatePlaybackProgress(
             position: self.currentPositionSecondsOnMain(),
             duration: self.currentDurationSecondsOnMain(),
             rate: rate
           )
         case .failed:
-          self.streamError = observed.error?.localizedDescription ?? "AVPlayerItem failed to load"
+          self.streamError = Self.formatPlaybackError(
+            observed.error,
+            item: observed,
+            fallback: "AVPlayerItem failed to load"
+          )
           self.isPaused = true
           self.nowPlaying.updatePlaybackProgress(
             position: self.currentPositionSecondsOnMain(),
@@ -463,7 +525,11 @@ public final class KokisAudioEngine {
     ) { [weak self] notification in
       guard let self = self, self.currentItem === item else { return }
       let err = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-      self.streamError = err?.localizedDescription ?? "Playback failed before reaching end of stream"
+      self.streamError = Self.formatPlaybackError(
+        err,
+        item: item,
+        fallback: "Playback failed before reaching end of stream"
+      )
       self.isPaused = true
       self.nowPlaying.updatePlaybackProgress(
         position: self.currentPositionSecondsOnMain(),

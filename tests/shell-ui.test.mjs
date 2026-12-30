@@ -524,13 +524,20 @@ test('minimal single-line search bar has no #search-filters and icon-only track 
   await tick();
   assert.ok(ui.calls.some((c) => c.command === 'search_music' && c.args.query === 'neon'));
 
-  // Trigger secondary icon-only action buttons on first search result ([0] play-next, [1] queue+plus, [2] playlist, [3] download)
+  // Trigger secondary icon-only action buttons on first search result ([0] play-next, [1] queue+plus, [2] playlist, [3] download, [4] more menu)
   const actionsDiv = ui.get('music-results').children[0].children[1];
-  assert.equal(actionsDiv.children.length, 4);
+  assert.equal(actionsDiv.children.length, 5);
   for (let i = 0; i < 4; i++) {
     assert.equal(actionsDiv.children[i].textContent, '', `track action [${i}] must be icon-only`);
     assert.equal(actionsDiv.children[i].children[0].tagName, 'SVG', `track action [${i}] must render SVG icon`);
   }
+  const moreBtn = actionsDiv.children[4];
+  assert.ok(String(moreBtn.className || '').includes('track-more-btn'), '5th action must be .track-more-btn');
+  assert.equal(moreBtn.textContent, '', 'more button must be icon-only');
+  assert.equal(moreBtn.children[0].tagName, 'SVG', 'more button must render SVG icon');
+  moreBtn.onclick({ clientX: 0, clientY: 0, currentTarget: moreBtn, preventDefault() {}, stopPropagation() {} });
+  assert.equal(ui.get('track-context-menu').hidden, false);
+  ui.win.__KYUUTUBE_CONTEXT_MENU__.close();
   await actionsDiv.children[0].onclick(); // Play Next
   await actionsDiv.children[1].onclick(); // Add to Queue
   await actionsDiv.children[3].onclick(); // Download
@@ -1240,7 +1247,7 @@ test('all 17 customization controls update DOM attributes, CSS vars, localStorag
   await tick();
   assert.equal(ds.customAccent, 'false');
   assert.equal(ui.cssVars.has('--kyuu-accent-hue'), false);
-  assert.equal(ds.scrubber, 'squiggly');
+  assert.equal(ds.scrubber, 'straight');
   assert.equal(ds.blur, 'balanced');
   assert.equal(ds.bgStyle, 'ambient');
   assert.equal(ds.sidebarMode, 'auto-hide');
@@ -1251,7 +1258,7 @@ test('all 17 customization controls update DOM attributes, CSS vars, localStorag
   assert.equal(ui.get('setting-default-volume').value, '70');
 });
 
-test('scrubber styles persist & toggle wave animation on play/pause, and unified palette + custom hue switch seamlessly', async () => {
+test('scrubber defaults to straight without style picker, and unified palette + custom hue switch seamlessly', async () => {
   const track = { id: 'scb00000001', title: 'Wave Song', artist: 'MD3' };
   const ui = createHarness({
     play_music: track,
@@ -1259,24 +1266,9 @@ test('scrubber styles persist & toggle wave animation on play/pause, and unified
   });
   await tick();
 
-  // Default scrubber style is squiggly
-  assert.equal(ui.doc.documentElement.dataset.scrubber, 'squiggly');
-
-  // Switch scrubber style to gentle and straight, verifying dataset, localStorage, and settings_update
-  const gentleBtn = ui.get('scrubber-style-group').children.find((b) => b.dataset.scrubberChoice === 'gentle');
-  const straightBtn = ui.get('scrubber-style-group').children.find((b) => b.dataset.scrubberChoice === 'straight');
-  assert.ok(gentleBtn && straightBtn);
-
-  gentleBtn.onclick();
-  await tick();
-  assert.equal(ui.doc.documentElement.dataset.scrubber, 'gentle');
-  assert.equal(JSON.parse(ui.storage.get('kyuutube.prefs')).scrubber_style, 'gentle');
-
-  straightBtn.onclick();
-  await tick();
+  // Default scrubber style is forced straight and persists straight to settings_update
   assert.equal(ui.doc.documentElement.dataset.scrubber, 'straight');
-  const lastSave = [...ui.calls].reverse().find((c) => c.command === 'settings_update');
-  assert.equal(lastSave.args.settings.scrubber_style, 'straight');
+  assert.equal(JSON.parse(ui.storage.get('kyuutube.prefs')).scrubber_style, 'straight');
 
   // Unified Color & Accent: dragging hue slider enables custom hue and unpresses preset palettes
   ui.get('accent-hue-range').value = '180';
@@ -1294,6 +1286,8 @@ test('scrubber styles persist & toggle wave animation on play/pause, and unified
   assert.equal(ui.doc.documentElement.dataset.customAccent, 'false');
   assert.equal(ui.get('accent-hue-toggle').checked, false);
   assert.equal(forestBtn.getAttribute('aria-pressed'), 'true');
+  const lastSave = [...ui.calls].reverse().find((c) => c.command === 'settings_update');
+  assert.equal(lastSave.args.settings.scrubber_style, 'straight');
 
   // Playing updates scrubber progress percentage; hidden sheet scrubber stays paused until sheet opens
   await ui.win.__KYUUTUBE_PLAYER__.playTrack(track);
@@ -1309,6 +1303,35 @@ test('scrubber styles persist & toggle wave animation on play/pause, and unified
 
   ui.win.__KYUUTUBE_SHELL__.closeNowPlayingSheet();
   assert.equal(ui.get('sheet-scrubber').dataset.playing, 'false');
+});
+
+test('track context menu supports add-queue, add-playlist, and download actions via more button', async () => {
+  const track = { id: 'ctx00000001', title: 'Menu Song', artist: 'Glass Artist' };
+  const ui = createHarness({
+    queue_add: { items: [track], current_index: 0, shuffle: false, repeat: 'off' },
+  });
+  await tick();
+
+  const menu = ui.get('track-context-menu');
+  const moreAnchor = {
+    getBoundingClientRect: () => ({ left: 320, right: 364, top: 180, bottom: 224 }),
+  };
+  ui.win.__KYUUTUBE_CONTEXT_MENU__.open(
+    { clientX: 0, clientY: 0, currentTarget: moreAnchor, preventDefault() {}, stopPropagation() {} },
+    track,
+    { source: 'track', anchor: moreAnchor },
+  );
+  assert.equal(menu.hidden, false);
+  const actions = menu.children.map((el) => el.dataset.ctxAction);
+  assert.ok(actions.includes('add-queue'));
+  assert.ok(actions.includes('add-playlist'));
+  assert.ok(actions.includes('download'));
+
+  const addQueueBtn = menu.children.find((el) => el.dataset.ctxAction === 'add-queue');
+  assert.equal(addQueueBtn.disabled, false);
+  addQueueBtn.dispatchEvent({ type: 'click', stopPropagation() {} });
+  await tick();
+  assert.ok(ui.calls.some((c) => c.command === 'queue_add'));
 });
 
 test('startup_view, default_volume, and autoplay_related QoL behaviors work cleanly', async () => {

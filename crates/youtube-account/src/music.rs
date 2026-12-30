@@ -1189,12 +1189,22 @@ fn has_signed_in_account_section(value: &Value, depth: u8) -> bool {
     }
 }
 
-fn select_audio_format<'a>(formats: &'a [Value], quality: AudioQuality) -> Option<&'a Value> {
-    let mut candidates: Vec<(u64, bool, &'a Value)> = formats
+fn select_audio_format(formats: &[Value], quality: AudioQuality) -> Option<&Value> {
+    select_audio_format_inner(formats, quality, cfg!(target_os = "ios"))
+}
+
+fn select_audio_format_inner<'a>(
+    formats: &'a [Value],
+    quality: AudioQuality,
+    ios_avplayer_only: bool,
+) -> Option<&'a Value> {
+    let mut candidates: Vec<(u64, u8, &'a Value)> = formats
         .iter()
         .filter_map(|format| {
             let mime = format["mimeType"].as_str()?;
-            if !mime.starts_with("audio/") {
+            let mime_lower = mime.to_ascii_lowercase();
+            let base = mime_lower.split(';').next()?.trim();
+            if !base.starts_with("audio/") {
                 return None;
             }
             if format.get("signatureCipher").is_some() || format.get("cipher").is_some() {
@@ -1207,14 +1217,26 @@ fn select_audio_format<'a>(formats: &'a [Value], quality: AudioQuality) -> Optio
             if !format["url"].is_string() {
                 return None;
             }
-            Some((bitrate, mime.starts_with("audio/webm"), format))
+            let preference = if ios_avplayer_only {
+                match base {
+                    "audio/mp4" if mime_lower.contains("mp4a") => 2,
+                    "audio/mp4" => 1,
+                    "audio/aac" | "audio/mpeg" => 0,
+                    _ => return None,
+                }
+            } else if base == "audio/webm" {
+                1
+            } else {
+                0
+            };
+            Some((bitrate, preference, format))
         })
         .collect();
 
     if candidates.is_empty() {
         return None;
     }
-    candidates.sort_by_key(|(bitrate, is_webm, _)| (*bitrate, *is_webm));
+    candidates.sort_by_key(|(bitrate, pref, _)| (*bitrate, *pref));
 
     let mut levels: Vec<u64> = candidates.iter().map(|(bitrate, _, _)| *bitrate).collect();
     levels.dedup();
@@ -1228,7 +1250,7 @@ fn select_audio_format<'a>(formats: &'a [Value], quality: AudioQuality) -> Optio
     candidates
         .into_iter()
         .filter(|(bitrate, _, _)| *bitrate == target_bitrate)
-        .max_by_key(|(_, is_webm, _)| *is_webm)
+        .max_by_key(|(_, pref, _)| *pref)
         .map(|(_, _, format)| format)
 }
 
@@ -1242,6 +1264,8 @@ fn audio_ext_from_mime(mime: Option<&str>) -> &'static str {
         .to_ascii_lowercase();
     match base.as_str() {
         "audio/mp4" => "m4a",
+        "audio/aac" => "aac",
+        "audio/mpeg" => "mp3",
         "audio/webm" => "webm",
         "audio/ogg" => "ogg",
         _ => "m4a",
@@ -1292,7 +1316,8 @@ fn parse_stream_with_quality(
     }
     let selected = select_audio_format(formats, quality)
         .ok_or("No supported native audio stream was returned")?;
-    let audio_ext = audio_ext_from_mime(selected["mimeType"].as_str()).to_string();
+    let mime_type = selected["mimeType"].as_str().map(str::to_owned);
+    let audio_ext = audio_ext_from_mime(mime_type.as_deref()).to_string();
     let content_length = selected["contentLength"]
         .as_u64()
         .or_else(|| selected["contentLength"].as_str().and_then(|s| s.parse().ok()));
@@ -1303,7 +1328,8 @@ fn parse_stream_with_quality(
             .to_owned(),
     )?
     .with_user_agent(user_agent.map(str::to_owned))
-    .with_content_length(content_length);
+    .with_content_length(content_length)
+    .with_mime_type(mime_type);
     Ok(MusicStream {
         track: MusicTrack {
             id: id.into(),
@@ -1485,6 +1511,46 @@ pub(super) mod tests {
                     .unwrap();
             assert_eq!(stream.audio_ext, expected_ext);
         }
+    }
+
+    #[test]
+    fn ios_avplayer_selection_rejects_webm_and_prefers_mp4a_across_qualities() {
+        let expiry = future_expiry();
+        let make = |itag: u64, mime: &str, bitrate: u64| {
+            json!({
+                "itag": itag,
+                "mimeType": mime,
+                "bitrate": bitrate,
+                "url": format!("https://r1.googlevideo.com/videoplayback?expire={expiry}&itag={itag}")
+            })
+        };
+        let formats = vec![
+            make(139, "audio/mp4; codecs=\"mp4a.40.5\"", 50_000),
+            make(249, "audio/webm; codecs=\"opus\"", 50_000),
+            make(250, "audio/webm; codecs=\"opus\"", 70_000),
+            make(251, "audio/webm; codecs=\"opus\"", 130_000),
+            make(140, "audio/mp4; codecs=\"mp4a.40.2\"", 131_000),
+            make(999, "audio/mp4; codecs=\"ec-3\"", 131_000),
+        ];
+
+        let low = select_audio_format_inner(&formats, AudioQuality::Low, true).unwrap();
+        assert_eq!(low["itag"].as_u64(), Some(139));
+        let normal = select_audio_format_inner(&formats, AudioQuality::Normal, true).unwrap();
+        assert_eq!(normal["itag"].as_u64(), Some(140));
+        let high = select_audio_format_inner(&formats, AudioQuality::High, true).unwrap();
+        assert_eq!(high["itag"].as_u64(), Some(140));
+
+        // WebM-only list yields None for iOS AVPlayer, while non-iOS still picks WebM.
+        let webm_only = vec![
+            make(249, "audio/webm; codecs=\"opus\"", 50_000),
+            make(251, "audio/webm; codecs=\"opus\"", 130_000),
+        ];
+        assert!(select_audio_format_inner(&webm_only, AudioQuality::High, true).is_none());
+        assert_eq!(
+            select_audio_format_inner(&webm_only, AudioQuality::High, false).unwrap()["itag"]
+                .as_u64(),
+            Some(251)
+        );
     }
 
     #[test]

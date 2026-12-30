@@ -470,6 +470,15 @@ fn parse_content_range_total(header_value: &str) -> Option<u64> {
         .filter(|&n| n > 0 && n <= MAX_DOWNLOAD_BYTES_HARD_CAP)
 }
 
+fn sanitize_audio_mime(raw: Option<String>) -> Option<String> {
+    let raw = raw?;
+    let base = raw.split(';').next()?.trim().to_ascii_lowercase();
+    match base.as_str() {
+        "audio/mp4" | "audio/aac" | "audio/mpeg" | "audio/webm" | "audio/ogg" => Some(base),
+        _ => None,
+    }
+}
+
 // This type is deliberately not serializable or Debug: signed media URLs must
 // never be returned to JavaScript, saved to disk, or included in logs.
 pub struct RemoteMedia {
@@ -477,6 +486,7 @@ pub struct RemoteMedia {
     expires_at: SystemTime,
     user_agent: Option<String>,
     content_length: Option<u64>,
+    mime_type: Option<String>,
 }
 impl RemoteMedia {
     pub fn google_audio(source: String) -> Result<Self, String> {
@@ -514,6 +524,7 @@ impl RemoteMedia {
             expires_at,
             user_agent: None,
             content_length,
+            mime_type: None,
         })
     }
 
@@ -529,12 +540,21 @@ impl RemoteMedia {
         self
     }
 
+    pub fn with_mime_type(mut self, mime_type: Option<String>) -> Self {
+        self.mime_type = sanitize_audio_mime(mime_type);
+        self
+    }
+
     pub fn user_agent(&self) -> Option<&str> {
         self.user_agent.as_deref()
     }
 
     pub fn content_length(&self) -> Option<u64> {
         self.content_length
+    }
+
+    pub fn mime_type(&self) -> Option<&str> {
+        self.mime_type.as_deref()
     }
 
     pub(crate) fn usable(&self) -> bool {
@@ -553,6 +573,7 @@ impl RemoteMedia {
             source: self.source.clone(),
             user_agent: self.user_agent.clone(),
             content_length: self.content_length,
+            mime_type: self.mime_type.clone(),
             expires_at: self.expires_at,
             refresh,
             error_sink,
@@ -572,6 +593,7 @@ impl RemoteMedia {
             expires_at,
             user_agent,
             content_length,
+            mime_type: None,
         }
     }
 
@@ -784,6 +806,7 @@ pub(crate) struct ActiveStream {
     pub(crate) source: zeroize::Zeroizing<String>,
     pub(crate) user_agent: Option<String>,
     pub(crate) content_length: Option<u64>,
+    pub(crate) mime_type: Option<String>,
     pub(crate) expires_at: SystemTime,
     pub(crate) refresh: Option<StreamRefreshFn>,
     pub(crate) error_sink: Option<Arc<Mutex<Option<String>>>>,
@@ -1384,6 +1407,7 @@ unsafe extern "C" fn mpv_stream_open(
             source: entry.source.clone(),
             user_agent: entry.user_agent.clone(),
             content_length: entry.content_length,
+            mime_type: entry.mime_type.clone(),
             expires_at: entry.expires_at,
             refresh: entry.refresh.clone(),
             error_sink: entry.error_sink.clone(),
@@ -1954,6 +1978,7 @@ impl Player {
                     source: media.source.clone(),
                     user_agent: media.user_agent.clone(),
                     content_length: media.content_length,
+                    mime_type: media.mime_type.clone(),
                     expires_at: media.expires_at,
                     refresh,
                     error_sink: Some(self.stream_error.clone()),
@@ -2764,6 +2789,7 @@ mod tests {
                 expires_at: SystemTime::now() + Duration::from_secs(3600),
                 user_agent: None,
                 content_length: Some(2048),
+                mime_type: None,
             })
         }));
 
@@ -2901,6 +2927,7 @@ mod tests {
                 expires_at: SystemTime::now() + Duration::from_secs(3600),
                 user_agent: None,
                 content_length: Some(2048),
+                mime_type: None,
             })
         }));
 

@@ -312,6 +312,13 @@ mod tests {
             "http://127.0.0.1:54321/stream/0123456789abcdef0123456789abcdef/42"
         )
         .is_ok());
+        for ext in ["m4a", "mp4", "aac", "mp3", "webm", "ogg"] {
+            assert!(
+                validate_loopback_stream_url(&format!("http://127.0.0.1:12345/stream/abc/1.{ext}"))
+                    .is_ok(),
+                "expected .{ext} to be allowed"
+            );
+        }
 
         let rejected = [
             "",
@@ -327,6 +334,13 @@ mod tests {
             "http://user:pass@127.0.0.1:12345/stream/abc/1",
             "http://127.0.0.1:12345/stream/abc/../secret",
             "http://127.0.0.1:12345/stream/abc/%2e%2e/1",
+            "http://127.0.0.1:12345/stream/abc/1.html",
+            "http://127.0.0.1:12345/stream/abc/..m4a",
+            "http://127.0.0.1:12345/stream/abc/.m4a",
+            "http://127.0.0.1:12345/stream/abc/1.m4a.txt",
+            "http://127.0.0.1:12345/stream/abc/1.m4a.m4a",
+            "http://127.0.0.1:12345/stream/abc/1.",
+            "http://127.0.0.1:12345/stream/abc.m4a/1",
             "http://127.0.0.1:12345/stream/abc/1?token=leak",
             "http://127.0.0.1:12345/stream/abc/1#frag",
             "http://127.0.0.1:12345/stream/abc/1\r\nX-Test: 1",

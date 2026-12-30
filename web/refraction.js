@@ -415,26 +415,413 @@
     return st ? st.mode : null;
   }
 
+  var tabBarState = null;
+
+  function reducedMotion() {
+    var mq = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+    return Boolean((mq && mq.matches) || (document.documentElement && document.documentElement.dataset.motion === 'reduced'));
+  }
+
+  function triggerSelectionHaptic() {
+    try {
+      if (window.__TAURI_INTERNALS__ && window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
+        var p = window.__TAURI__.core.invoke('platform_haptic', { style: 'selection' });
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (e) { /* Ignore haptic errors outside native mobile runtime. */ }
+  }
+
+  function isLiquidGlassBar(nav) {
+    if (!nav || !document.documentElement || document.documentElement.dataset.design !== 'liquid-glass') {
+      return false;
+    }
+    var r = nav.getBoundingClientRect();
+    return r.width > 40 && r.height > 20 && r.width > r.height;
+  }
+
+  function getNavButtons(nav) {
+    if (!nav) return [];
+    return Array.prototype.slice.call(nav.querySelectorAll('.nav-btn'));
+  }
+
+  function createInertLoupeItem(btn, navRect) {
+    var r = btn.getBoundingClientRect();
+    var item = document.createElement('span');
+    item.className = 'lg-loupe-item';
+    if (btn.getAttribute('aria-current') === 'page') {
+      item.classList.add('is-active');
+    }
+    item.setAttribute('aria-hidden', 'true');
+    item.style.setProperty('left', (r.left - navRect.left).toFixed(2) + 'px');
+    item.style.setProperty('top', (r.top - navRect.top).toFixed(2) + 'px');
+    item.style.setProperty('width', r.width.toFixed(2) + 'px');
+    item.style.setProperty('height', r.height.toFixed(2) + 'px');
+
+    var clone = btn.cloneNode(true);
+    var nodes = [clone].concat(Array.prototype.slice.call(clone.querySelectorAll('*')));
+    nodes.forEach(function (n) {
+      n.removeAttribute('id');
+      n.removeAttribute('data-view');
+      n.removeAttribute('aria-current');
+      n.removeAttribute('aria-label');
+      n.removeAttribute('aria-haspopup');
+      n.removeAttribute('title');
+      n.removeAttribute('tabindex');
+    });
+    while (clone.firstChild) {
+      item.appendChild(clone.firstChild);
+    }
+    return item;
+  }
+
+  function applyLoupeVars(st) {
+    var x = st.currentX;
+    var w = st.currentW;
+    var barW = st.barW;
+    var stretch = reducedMotion() ? 1 : st.stretch;
+    var originX = x + w / 2;
+    st.loupe.style.setProperty('--lg-loupe-x', x.toFixed(2) + 'px');
+    st.loupe.style.setProperty('--lg-loupe-w', w.toFixed(2) + 'px');
+    st.loupe.style.setProperty('--lg-loupe-bar-w', barW.toFixed(2) + 'px');
+    st.loupe.style.setProperty('--lg-loupe-offset-x', (-x).toFixed(2) + 'px');
+    st.loupe.style.setProperty('--lg-loupe-origin-x', originX.toFixed(2) + 'px');
+    st.loupe.style.setProperty('--lg-loupe-stretch', stretch.toFixed(4));
+  }
+
+  function tickLoupe(st) {
+    st.rafId = 0;
+    if (reducedMotion()) {
+      st.currentX = st.targetX;
+      st.currentW = st.targetW;
+      st.stretch = 1;
+      applyLoupeVars(st);
+      return;
+    }
+    var ease = st.dragging ? 0.36 : 0.24;
+    var dx = st.targetX - st.currentX;
+    var dw = st.targetW - st.currentW;
+    var ds = st.targetStretch - st.stretch;
+    st.currentX += dx * ease;
+    st.currentW += dw * ease;
+    st.stretch += ds * 0.28;
+    if (!st.dragging && Math.abs(dx) < 0.2 && Math.abs(dw) < 0.2 && Math.abs(ds) < 0.002) {
+      st.currentX = st.targetX;
+      st.currentW = st.targetW;
+      st.stretch = st.targetStretch;
+      applyLoupeVars(st);
+      return;
+    }
+    applyLoupeVars(st);
+    st.rafId = requestAnimationFrame(function () { tickLoupe(st); });
+  }
+
+  function scheduleLoupeFrame(st) {
+    if (reducedMotion()) {
+      st.currentX = st.targetX;
+      st.currentW = st.targetW;
+      st.stretch = 1;
+      st.targetStretch = 1;
+      applyLoupeVars(st);
+      return;
+    }
+    if (!st.rafId) {
+      st.rafId = requestAnimationFrame(function () { tickLoupe(st); });
+    }
+  }
+
+  function measureTabGeometry(st) {
+    var navRect = st.nav.getBoundingClientRect();
+    var btns = getNavButtons(st.nav);
+    st.barW = navRect.width;
+    st.buttons = btns;
+    st.rects = btns.map(function (btn) {
+      var r = btn.getBoundingClientRect();
+      return {
+        left: r.left - navRect.left,
+        width: r.width,
+        center: (r.left - navRect.left) + r.width / 2
+      };
+    });
+    while (st.strip.firstChild) st.strip.removeChild(st.strip.firstChild);
+    btns.forEach(function (btn) {
+      st.strip.appendChild(createInertLoupeItem(btn, navRect));
+    });
+  }
+
+  function activeTabIndex(st) {
+    for (var i = 0; i < st.buttons.length; i++) {
+      if (st.buttons[i].getAttribute('aria-current') === 'page') return i;
+    }
+    return 0;
+  }
+
+  function nearestTabIndex(st, centerX) {
+    if (!st.rects.length) return 0;
+    var bestIdx = 0;
+    var bestDist = Infinity;
+    for (var i = 0; i < st.rects.length; i++) {
+      var dist = Math.abs(st.rects[i].center - centerX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  function syncTabBar() {
+    if (!tabBarState) return;
+    var st = tabBarState;
+    if (!isLiquidGlassBar(st.nav)) {
+      st.nav.classList.remove('is-loupe-ready', 'is-loupe-dragging');
+      st.loupe.hidden = true;
+      return;
+    }
+    measureTabGeometry(st);
+    if (!st.rects.length) {
+      st.loupe.hidden = true;
+      return;
+    }
+    var idx = activeTabIndex(st);
+    var target = st.rects[idx] || st.rects[0];
+    st.loupe.hidden = false;
+    st.nav.classList.add('is-loupe-ready');
+    st.targetX = target.left;
+    st.targetW = target.width;
+    st.targetStretch = 1;
+    if (!st.initialized || reducedMotion()) {
+      st.currentX = target.left;
+      st.currentW = target.width;
+      st.stretch = 1;
+      st.initialized = true;
+      applyLoupeVars(st);
+    } else if (!st.dragging) {
+      scheduleLoupeFrame(st);
+    }
+  }
+
+  function initGlassTabBar() {
+    if (tabBarState) {
+      syncTabBar();
+      return;
+    }
+    var nav = document.querySelector('.app-nav');
+    if (!nav) return;
+
+    var loupe = nav.querySelector('.lg-tab-loupe');
+    if (!loupe) {
+      loupe = document.createElement('div');
+      loupe.className = 'lg-tab-loupe';
+      loupe.setAttribute('aria-hidden', 'true');
+      loupe.hidden = true;
+      var lens = document.createElement('div');
+      lens.className = 'lg-loupe-lens';
+      var strip = document.createElement('div');
+      strip.className = 'lg-loupe-strip';
+      lens.appendChild(strip);
+      var rim = document.createElement('div');
+      rim.className = 'lg-loupe-rim';
+      loupe.appendChild(lens);
+      loupe.appendChild(rim);
+      nav.insertBefore(loupe, nav.firstChild);
+    }
+
+    var st = {
+      nav: nav,
+      loupe: loupe,
+      strip: loupe.querySelector('.lg-loupe-strip'),
+      buttons: [],
+      rects: [],
+      barW: 0,
+      currentX: 0,
+      currentW: 64,
+      targetX: 0,
+      targetW: 64,
+      stretch: 1,
+      targetStretch: 1,
+      rafId: 0,
+      initialized: false,
+      pointerId: null,
+      startX: 0,
+      lastX: 0,
+      lastTime: 0,
+      captured: false,
+      dragging: false,
+      dragged: false,
+      hoverIdx: -1,
+      suppressClick: false,
+      internalClick: false
+    };
+    tabBarState = st;
+
+    function clampLoupeX(x, w) {
+      var minX = 4;
+      var maxX = Math.max(minX, st.barW - w - 4);
+      return Math.max(minX, Math.min(maxX, x));
+    }
+
+    function finishPointer(event, cancelled) {
+      if (st.pointerId === null || (event && event.pointerId !== st.pointerId)) return;
+      var wasDragged = st.dragged;
+      var targetIdx = st.hoverIdx;
+      var pid = st.pointerId;
+      st.pointerId = null;
+      if (st.captured) {
+        try { nav.releasePointerCapture(pid); } catch (e) { /* Already released. */ }
+        st.captured = false;
+      }
+      st.dragging = false;
+      st.dragged = false;
+      st.targetStretch = 1;
+      nav.classList.remove('is-loupe-dragging');
+
+      if (!cancelled && wasDragged && targetIdx >= 0 && st.buttons[targetIdx]) {
+        var chosenRect = st.rects[targetIdx];
+        if (chosenRect) {
+          st.targetX = chosenRect.left;
+          st.targetW = chosenRect.width;
+          scheduleLoupeFrame(st);
+        }
+        st.internalClick = true;
+        try {
+          st.buttons[targetIdx].click();
+        } finally {
+          st.internalClick = false;
+        }
+        st.suppressClick = true;
+        setTimeout(function () { st.suppressClick = false; }, 120);
+      } else {
+        var activeIdx = activeTabIndex(st);
+        var activeRect = st.rects[activeIdx];
+        if (activeRect) {
+          st.targetX = activeRect.left;
+          st.targetW = activeRect.width;
+          scheduleLoupeFrame(st);
+        }
+      }
+    }
+
+    nav.addEventListener('click', function (event) {
+      if (st.internalClick) return;
+      if (st.suppressClick) {
+        st.suppressClick = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+
+    nav.addEventListener('pointerdown', function (event) {
+      if (!isLiquidGlassBar(nav)) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      var btn = event.target && event.target.closest ? event.target.closest('.nav-btn') : null;
+      if (!btn) return;
+      measureTabGeometry(st);
+      if (!st.rects.length) return;
+      var navRect = nav.getBoundingClientRect();
+      var localX = event.clientX - navRect.left;
+      var idx = st.buttons.indexOf(btn);
+      if (idx < 0) idx = nearestTabIndex(st, localX);
+      st.pointerId = event.pointerId;
+      st.startX = event.clientX;
+      st.lastX = event.clientX;
+      st.lastTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      st.dragging = true;
+      st.dragged = false;
+      st.captured = false;
+      st.hoverIdx = idx;
+      var rect = st.rects[idx];
+      if (rect) {
+        st.targetX = rect.left;
+        st.targetW = rect.width;
+      }
+      nav.classList.add('is-loupe-dragging');
+      scheduleLoupeFrame(st);
+    });
+
+    nav.addEventListener('pointermove', function (event) {
+      if (st.pointerId === null || event.pointerId !== st.pointerId) return;
+      if (!isLiquidGlassBar(nav)) return;
+      var dxTotal = event.clientX - st.startX;
+      if (!st.captured && Math.abs(dxTotal) >= 4) {
+        try {
+          nav.setPointerCapture(st.pointerId);
+          st.captured = true;
+        } catch (e) { /* Ignore capture errors in synthetic test events. */ }
+      }
+      if (Math.abs(dxTotal) >= 6) {
+        st.dragged = true;
+      }
+      var navRect = nav.getBoundingClientRect();
+      var localX = event.clientX - navRect.left;
+      var idx = nearestTabIndex(st, localX);
+      var rect = st.rects[idx] || st.rects[0];
+      var w = rect ? rect.width : st.currentW;
+      st.targetW = w;
+      st.targetX = clampLoupeX(localX - w / 2, w);
+
+      var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      var dt = Math.max(1, now - st.lastTime);
+      var vx = Math.abs(event.clientX - st.lastX) / dt;
+      st.lastX = event.clientX;
+      st.lastTime = now;
+      st.targetStretch = reducedMotion() ? 1 : (1 + Math.min(0.08, vx * 0.055));
+
+      if (idx !== st.hoverIdx) {
+        st.hoverIdx = idx;
+        if (st.dragged) triggerSelectionHaptic();
+      }
+      scheduleLoupeFrame(st);
+    });
+
+    nav.addEventListener('pointerup', function (event) { finishPointer(event, false); });
+    nav.addEventListener('pointercancel', function (event) { finishPointer(event, true); });
+
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(function () {
+        syncTabBar();
+      }).observe(nav, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-current']
+      });
+    }
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncTabBar).observe(nav);
+    }
+    window.addEventListener('resize', syncTabBar);
+    syncTabBar();
+  }
+
   window.LiquidGlassRefraction = {
     refresh: refresh,
     supported: supported,
     modeOf: modeOf,
-    isActive: isActive
+    isActive: isActive,
+    syncTabBar: syncTabBar
   };
 
   function start() {
     refresh();
+    initGlassTabBar();
     var rtMq = window.matchMedia && window.matchMedia('(prefers-reduced-transparency: reduce)');
     if (rtMq && rtMq.addEventListener) rtMq.addEventListener('change', refresh);
     var hcMq = window.matchMedia && window.matchMedia('(prefers-contrast: more)');
     if (hcMq && hcMq.addEventListener) hcMq.addEventListener('change', refresh);
     if (typeof MutationObserver === 'function' && document.documentElement) {
-      new MutationObserver(refresh).observe(document.documentElement, {
+      new MutationObserver(function () {
+        refresh();
+        syncTabBar();
+      }).observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['data-design', 'data-blur', 'data-contrast', 'data-rt']
+        attributeFilter: ['data-design', 'data-blur', 'data-contrast', 'data-rt', 'data-motion']
       });
     }
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(refresh);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        refresh();
+        syncTabBar();
+      });
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

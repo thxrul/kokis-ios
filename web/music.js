@@ -11,6 +11,7 @@
   const ICON_QUEUE_ADD = ['M3 6h12M3 10h12M3 14h8M15 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm0 0v-6l4-1M19 4v6M16 7h6'];
   const ICON_PLAYLIST_ADD = ['M3 6h12M3 11h12M3 16h8M18 11v8M14 15h8'];
   const ICON_DOWNLOAD = ['M12 3v12m0 0l-4-4m4 4l4-4M4 19h16'];
+  const ICON_MORE = ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'];
   const thumbGen = new WeakMap();
 
   let connected = false, guest = false, busy = false, active = false, paused = false, muted = false;
@@ -162,7 +163,8 @@
   function renderArtwork(track) {
     const art = $('playing-art');
     if (!art) return;
-    const url = safeThumbUrl(track && track.thumbnail_url);
+    const rawUrl = track && track.thumbnail_url;
+    const url = safeThumbUrl(rawUrl) || safeThumbUrl(deriveLowResThumb(rawUrl, track && track.id));
     if (url && url === lastArtUrl && art.children && art.children.length > 0) return;
     lastArtUrl = url;
     const gen = ++artSwapGen;
@@ -425,7 +427,12 @@
       emitPlayback();
       return true;
     } catch (error) {
-      if (current === epoch) status(message(error), { error: true });
+      if (current === epoch) {
+        paused = true;
+        renderPlayPause();
+        emitPlayback();
+        status(message(error), { error: true });
+      }
       return false;
     } finally {
       if (current === epoch) {
@@ -673,7 +680,7 @@
           for (const spec of specs) {
             const actBtn = document.createElement('button');
             actBtn.type = 'button';
-            actBtn.className = 'icon-btn track-action-icon';
+            actBtn.className = 'icon-btn track-action-icon track-inline-action';
             actBtn.append(createSvgIcon(spec.iconPaths, 'icon icon-sm'));
             actBtn.setAttribute?.('title', spec.title);
             actBtn.setAttribute?.('aria-label', `${spec.title}: ${track.title || ''}`);
@@ -681,6 +688,17 @@
             if (spec.action === 'download' && actBtn.dataset) actBtn.dataset.downloadId = track.id;
             actions.append(actBtn);
           }
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'icon-btn track-action-icon track-more-btn';
+          moreBtn.append(createSvgIcon(ICON_MORE, 'icon icon-sm'));
+          moreBtn.setAttribute?.('title', 'More actions');
+          moreBtn.setAttribute?.('aria-label', `More actions: ${track.title || ''}`);
+          moreBtn.setAttribute?.('aria-haspopup', 'menu');
+          moreBtn.onclick = (event) => {
+            window.__KYUUTUBE_CONTEXT_MENU__?.open?.(event, track, { source: 'search', anchor: event?.currentTarget || moreBtn });
+          };
+          actions.append(moreBtn);
           li.append(actions);
         }
 

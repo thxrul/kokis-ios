@@ -1,3 +1,6 @@
+import AVFoundation
+import CoreMedia
+import Darwin
 import XCTest
 @testable import tauri_plugin_kokis_audio
 
@@ -12,6 +15,11 @@ final class KokisAudioValidationTests: XCTestCase {
 
     let valid2 = isAllowedLoopbackURL("http://127.0.0.1:8080/stream/token_abc-123/42")
     XCTAssertNotNil(valid2)
+
+    for ext in ["m4a", "mp4", "aac", "mp3", "webm", "ogg"] {
+      let url = isAllowedLoopbackURL("http://127.0.0.1:8080/stream/token_abc-123/42.\(ext)")
+      XCTAssertNotNil(url, "Expected .\(ext) suffix to be allowed")
+    }
   }
 
   func testRejectsDisallowedLoopbackUrls() {
@@ -32,6 +40,13 @@ final class KokisAudioValidationTests: XCTestCase {
       "http://127.0.0.1:8080/stream/../secret",
       "http://127.0.0.1:8080/stream/%2e%2e/secret",
       "http://127.0.0.1:8080/stream/a%2fb/1",
+      "http://127.0.0.1:8080/stream/token/1.html",
+      "http://127.0.0.1:8080/stream/token/..m4a",
+      "http://127.0.0.1:8080/stream/token/.m4a",
+      "http://127.0.0.1:8080/stream/token/1.m4a.txt",
+      "http://127.0.0.1:8080/stream/token/1.m4a.m4a",
+      "http://127.0.0.1:8080/stream/token/1.",
+      "http://127.0.0.1:8080/stream/token.m4a/1",
       "http://127.0.0.1:8080/stream/token/1?foo=bar",
       "http://127.0.0.1:8080/stream/token/1#frag",
       "http://127.0.0.1:8080/stream/token/1\r\nX-Injected: 1",
@@ -241,4 +256,347 @@ final class KokisAudioValidationTests: XCTestCase {
     XCTAssertEqual(jsonObj?["positionSeconds"] as? Double, 12.25)
     XCTAssertEqual(jsonObj?["durationSeconds"] as? Double, 215.5)
   }
+
+  // MARK: - Native AVQueuePlayer Playback
+
+  func testNeedsAudioTapOnlyWhenDspEnabled() {
+    XCTAssertFalse(KokisAudioEngine.needsAudioTap(for: ApplyFxArgs()))
+    XCTAssertTrue(KokisAudioEngine.needsAudioTap(for: ApplyFxArgs(eqEnabled: true)))
+    XCTAssertTrue(KokisAudioEngine.needsAudioTap(for: ApplyFxArgs(normalize: true)))
+    XCTAssertTrue(KokisAudioEngine.needsAudioTap(for: ApplyFxArgs(skipSilence: true)))
+  }
+
+  #if os(iOS)
+  func testEnginePlaysLoopbackM4aStreamOverHttpRange() throws {
+    let tempUrl = FileManager.default.temporaryDirectory
+      .appendingPathComponent("kokis-loopback-\(UUID().uuidString).m4a")
+    defer { try? FileManager.default.removeItem(at: tempUrl) }
+
+    try Self.writeSyntheticM4a(to: tempUrl, durationSeconds: 0.6)
+    let payload = try Data(contentsOf: tempUrl)
+    XCTAssertGreaterThan(payload.count, 1024, "Expected non-empty synthetic .m4a file")
+
+    let server = try LoopbackRangeTestServer(payload: payload, contentType: "audio/mp4")
+    defer { server.stop() }
+
+    let engine = KokisAudioEngine()
+    defer { engine.stop() }
+
+    let streamUrl = "http://127.0.0.1:\(server.port)/stream/testtok/1.m4a"
+    try engine.loadUrl(streamUrl, metadata: nil, startPaused: false)
+
+    let deadline = Date().addingTimeInterval(5.0)
+    var lastSnap = engine.snapshot()
+    while Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      lastSnap = engine.snapshot()
+      if lastSnap.streamError != nil {
+        break
+      }
+      if (lastSnap.positionSeconds ?? 0) > 0.05 || lastSnap.eofReached {
+        break
+      }
+    }
+
+    XCTAssertNil(lastSnap.streamError, "Unexpected AVQueuePlayer error: \(lastSnap.streamError ?? "")")
+    let advanced = (lastSnap.positionSeconds ?? 0) > 0.05 || lastSnap.eofReached
+    XCTAssertTrue(
+      advanced,
+      "Expected playback to advance past 0.05s or reach EOF, got pos=\(String(describing: lastSnap.positionSeconds)) eof=\(lastSnap.eofReached) paused=\(lastSnap.paused)"
+    )
+  }
+
+  private static func writeSyntheticM4a(to url: URL, durationSeconds: Double) throws {
+    let sampleRate = 44100.0
+    let totalFrames = Int(sampleRate * durationSeconds)
+    let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+    let settings: [String: Any] = [
+      AVFormatIDKey: kAudioFormatMPEG4AAC,
+      AVSampleRateKey: sampleRate,
+      AVNumberOfChannelsKey: 1,
+      AVEncoderBitRateKey: 64_000
+    ]
+    let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+    input.expectsMediaDataInRealTime = false
+    guard writer.canAdd(input) else {
+      throw NSError(domain: "KokisAudioTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot add audio input"])
+    }
+    writer.add(input)
+    guard writer.startWriting() else {
+      throw writer.error ?? NSError(domain: "KokisAudioTests", code: 2)
+    }
+    writer.startSession(atSourceTime: .zero)
+
+    var asbd = AudioStreamBasicDescription(
+      mSampleRate: sampleRate,
+      mFormatID: kAudioFormatLinearPCM,
+      mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+      mBytesPerPacket: 2,
+      mFramesPerPacket: 1,
+      mBytesPerFrame: 2,
+      mChannelsPerFrame: 1,
+      mBitsPerChannel: 16,
+      mReserved: 0
+    )
+    var formatDesc: CMAudioFormatDescription?
+    let fmtStatus = CMAudioFormatDescriptionCreate(
+      allocator: kCFAllocatorDefault,
+      asbd: &asbd,
+      layoutSize: 0,
+      layout: nil,
+      magicCookieSize: 0,
+      magicCookie: nil,
+      extensions: nil,
+      formatDescriptionOut: &formatDesc
+    )
+    guard fmtStatus == noErr, let format = formatDesc else {
+      throw NSError(domain: "KokisAudioTests", code: Int(fmtStatus))
+    }
+
+    var pcm = Data(count: totalFrames * 2)
+    pcm.withUnsafeMutableBytes { raw in
+      let samples = raw.bindMemory(to: Int16.self)
+      for i in 0..<totalFrames {
+        let phase = 2.0 * Double.pi * 440.0 * Double(i) / sampleRate
+        samples[i] = Int16(sin(phase) * 8000.0).littleEndian
+      }
+    }
+
+    let byteCount = pcm.count
+    var blockBuf: CMBlockBuffer?
+    let blockStatus = CMBlockBufferCreateWithMemoryBlock(
+      allocator: kCFAllocatorDefault,
+      memoryBlock: nil,
+      blockLength: byteCount,
+      blockAllocator: kCFAllocatorDefault,
+      customBlockSource: nil,
+      offsetToData: 0,
+      dataLength: byteCount,
+      flags: 0,
+      blockBufferOut: &blockBuf
+    )
+    guard blockStatus == noErr, let block = blockBuf else {
+      throw NSError(domain: "KokisAudioTests", code: Int(blockStatus))
+    }
+    let copyStatus = pcm.withUnsafeBytes { raw -> OSStatus in
+      guard let base = raw.baseAddress else { return -1 }
+      return CMBlockBufferReplaceDataBytes(
+        with: base,
+        blockBuffer: block,
+        offsetIntoDestination: 0,
+        dataLength: byteCount
+      )
+    }
+    guard copyStatus == noErr else {
+      throw NSError(domain: "KokisAudioTests", code: Int(copyStatus))
+    }
+
+    var timing = CMSampleTimingInfo(
+      duration: CMTime(value: 1, timescale: CMTimeScale(sampleRate)),
+      presentationTimeStamp: .zero,
+      decodeTimeStamp: .invalid
+    )
+    var sampleBuf: CMSampleBuffer?
+    let sampleStatus = CMSampleBufferCreate(
+      allocator: kCFAllocatorDefault,
+      dataBuffer: block,
+      dataReady: true,
+      makeDataReadyCallback: nil,
+      refcon: nil,
+      formatDescription: format,
+      sampleCount: totalFrames,
+      sampleTimingEntryCount: 1,
+      sampleTimingArray: &timing,
+      sampleSizeEntryCount: 0,
+      sampleSizeArray: nil,
+      sampleBufferOut: &sampleBuf
+    )
+    guard sampleStatus == noErr, let sample = sampleBuf else {
+      throw NSError(domain: "KokisAudioTests", code: Int(sampleStatus))
+    }
+
+    let waitStart = Date().addingTimeInterval(2.0)
+    while !input.isReadyForMoreMediaData && Date() < waitStart {
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+    guard input.append(sample) else {
+      throw writer.error ?? NSError(domain: "KokisAudioTests", code: 3)
+    }
+    input.markAsFinished()
+
+    let sema = DispatchSemaphore(value: 0)
+    writer.finishWriting { sema.signal() }
+    guard sema.wait(timeout: .now() + 5.0) == .success, writer.status == .completed else {
+      throw writer.error ?? NSError(domain: "KokisAudioTests", code: 4)
+    }
+  }
+  #endif
 }
+
+#if os(iOS)
+private final class LoopbackRangeTestServer: @unchecked Sendable {
+  let port: UInt16
+  private let payload: Data
+  private let contentType: String
+  private let lock = NSLock()
+  private var listenFd: Int32
+  private var stopped = false
+
+  init(payload: Data, contentType: String) throws {
+    self.payload = payload
+    self.contentType = contentType
+    let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+      throw NSError(domain: "LoopbackRangeTestServer", code: Int(errno))
+    }
+    var reuse: Int32 = 1
+    Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = 0
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+      ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+        Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard bindRes == 0 else {
+      let code = Int(errno)
+      Darwin.close(fd)
+      throw NSError(domain: "LoopbackRangeTestServer", code: code)
+    }
+    guard Darwin.listen(fd, 16) == 0 else {
+      let code = Int(errno)
+      Darwin.close(fd)
+      throw NSError(domain: "LoopbackRangeTestServer", code: code)
+    }
+
+    var boundAddr = sockaddr_in()
+    var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let nameRes = withUnsafeMutablePointer(to: &boundAddr) { ptr in
+      ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+        Darwin.getsockname(fd, sockPtr, &addrLen)
+      }
+    }
+    guard nameRes == 0 else {
+      let code = Int(errno)
+      Darwin.close(fd)
+      throw NSError(domain: "LoopbackRangeTestServer", code: code)
+    }
+    self.listenFd = fd
+    self.port = UInt16(bigEndian: boundAddr.sin_port)
+
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      self?.acceptLoop()
+    }
+  }
+
+  func stop() {
+    lock.lock()
+    if stopped {
+      lock.unlock()
+      return
+    }
+    stopped = true
+    let fd = listenFd
+    listenFd = -1
+    lock.unlock()
+    if fd >= 0 {
+      Darwin.shutdown(fd, SHUT_RDWR)
+      Darwin.close(fd)
+    }
+  }
+
+  private func acceptLoop() {
+    while true {
+      lock.lock()
+      let fd = listenFd
+      let isStopped = stopped
+      lock.unlock()
+      if isStopped || fd < 0 { break }
+
+      var clientAddr = sockaddr_in()
+      var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+      let clientFd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+          Darwin.accept(fd, sockPtr, &clientLen)
+        }
+      }
+      if clientFd < 0 { break }
+      DispatchQueue.global(qos: .utility).async { [weak self] in
+        self?.handleClient(clientFd)
+      }
+    }
+  }
+
+  private func handleClient(_ fd: Int32) {
+    defer { Darwin.close(fd) }
+    var buf = [UInt8](repeating: 0, count: 4096)
+    var reqData = Data()
+    while reqData.range(of: Data("\r\n\r\n".utf8)) == nil && reqData.count < 16384 {
+      let n = Darwin.recv(fd, &buf, buf.count, 0)
+      if n <= 0 { break }
+      reqData.append(contentsOf: buf[0..<n])
+    }
+    guard let reqStr = String(data: reqData, encoding: .utf8),
+      let firstLine = reqStr.split(separator: "\r\n").first
+    else { return }
+    let parts = firstLine.split(separator: " ")
+    let isHead = parts.first == "HEAD"
+
+    let total = payload.count
+    var start = 0
+    var end = max(0, total - 1)
+    var isRange = false
+    for line in reqStr.split(separator: "\r\n") {
+      if line.lowercased().hasPrefix("range: bytes=") {
+        let spec = line.dropFirst("range: bytes=".count).trimmingCharacters(in: .whitespaces)
+        if let dash = spec.firstIndex(of: "-") {
+          let sStr = String(spec[..<dash])
+          let eStr = String(spec[spec.index(after: dash)...])
+          if let parsedStart = Int(sStr) {
+            start = parsedStart
+            if let parsedEnd = Int(eStr) {
+              end = min(parsedEnd, total - 1)
+            }
+            isRange = true
+          }
+        }
+      }
+    }
+
+    if isRange && (start >= total || start > end) {
+      let hdr = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(total)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+      Self.sendAll(fd, Data(hdr.utf8))
+      return
+    }
+
+    let body = total == 0 ? Data() : payload.subdata(in: start..<(end + 1))
+    let status = isRange ? "206 Partial Content" : "200 OK"
+    var hdr = "HTTP/1.1 \(status)\r\nAccept-Ranges: bytes\r\nContent-Type: \(contentType)\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \(body.count)\r\n"
+    if isRange {
+      hdr += "Content-Range: bytes \(start)-\(end)/\(total)\r\n"
+    }
+    hdr += "\r\n"
+    Self.sendAll(fd, Data(hdr.utf8))
+    if !isHead && !body.isEmpty {
+      Self.sendAll(fd, body)
+    }
+  }
+
+  private static func sendAll(_ fd: Int32, _ data: Data) {
+    data.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return }
+      var sent = 0
+      while sent < data.count {
+        let n = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
+        if n <= 0 { break }
+        sent += n
+      }
+    }
+  }
+}
+#endif

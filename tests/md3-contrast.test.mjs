@@ -425,13 +425,13 @@ test('Material You icons everywhere, no Stop button, no Related tab, styled Back
   assert.match(diagHtml, /<a href="index\.html" class="md3-back-icon-btn tonal"[^>]*aria-label="Back to Kokis Player"[^>]*><svg class="icon"[\s\S]*?<\/svg><\/a>/);
 });
 
-test('squiggly scrubber, unified color palette previews, MD3 dropdowns, MD3 scrollbars, global roundness, and full-bleed lyrics CSS', () => {
-  // Squiggly scrubber DOM & 3 inline SVG previews in Settings
+test('straight scrubber default without selector, unified color palette previews, MD3 dropdowns, MD3 scrollbars, global roundness, and full-bleed lyrics CSS', () => {
+  // Audio scrubber style selector removed; html defaults to straight scrubber
+  assert.match(indexHtml, /<html[^>]*data-scrubber="straight"/);
   assert.match(indexHtml, /id="player-scrubber" class="md3-scrubber"/);
   assert.match(indexHtml, /id="sheet-scrubber" class="md3-scrubber"/);
-  assert.match(indexHtml, /id="scrubber-style-group"/);
-  const scrubberPreviews = indexHtml.match(/class="scrubber-preview-svg"/g) || [];
-  assert.equal(scrubberPreviews.length, 3, 'Expected 3 inline SVG scrubber previews');
+  assert.doesNotMatch(indexHtml, /id="scrubber-style-group"/);
+  assert.doesNotMatch(indexHtml, /class="scrubber-preview-svg"/);
   assert.match(css, /@keyframes md3-wave-slide/);
 
   // Unified Color & Accent card with 5 live 3-tone palette swatches
@@ -886,36 +886,37 @@ test('Phase 1 mobile shell: viewport-fit=cover, default material3 design, strict
   assert.match(refractionJs, /docEl\.dataset\.blur === 'off'/);
   assert.match(refractionJs, /prefers-reduced-transparency: reduce/);
 
-  assert.match(liquidGlassCss, /--lg-ground:\s*#0A0A0F;/);
-  assert.match(liquidGlassCss, /--lg-surface:\s*rgba\(28,\s*28,\s*36,\s*0\.84\);/);
-  assert.match(liquidGlassCss, /--lg-ground:\s*#EEF1F8;/);
-  assert.match(liquidGlassCss, /--lg-surface:\s*rgba\(255,\s*255,\s*255,\s*0\.88\);/);
   assert.match(liquidGlassCss, /--lg-ground:\s*#000000;/);
-  assert.match(liquidGlassCss, /--lg-glass:\s*rgba\(28,\s*28,\s*38,\s*0\.44\);/);
-  assert.match(liquidGlassCss, /--lg-glass-bar:\s*rgba\(24,\s*24,\s*34,\s*0\.42\);/);
-  assert.match(liquidGlassCss, /--lg-blur:\s*saturate\(210%\)\s*blur\(24px\)\s*brightness\(1\.06\);/);
+  assert.match(liquidGlassCss, /--lg-surface:\s*#161618;/);
+  assert.match(liquidGlassCss, /--lg-surface:\s*#111113;/);
+  assert.match(liquidGlassCss, /--lg-ground:\s*#F2F2F7;/);
+  assert.match(liquidGlassCss, /--lg-surface:\s*#FFFFFF;/);
+  assert.match(liquidGlassCss, /--lg-glass:\s*rgba\(28,\s*28,\s*30,\s*0\.62\);/);
+  assert.match(liquidGlassCss, /--lg-glass-bar:\s*rgba\(28,\s*28,\s*30,\s*0\.66\);/);
   assert.match(liquidGlassCss, /--lg-glass-refract:/);
   assert.match(liquidGlassCss, /--lg-glass-thick:/);
-  assert.match(liquidGlassCss, /--lg-ambient:[\s\S]*?radial-gradient\(/);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\]\s*\{\s*background-color:\s*var\(--lg-ground\);/s);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] body\s*\{[^}]*background:\s*transparent;/s);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] body::before\s*\{[^}]*z-index:\s*-1;/s);
-  assert.match(liquidGlassCss, /linear-gradient\(\s*135deg,\s*var\(--lg-rim-1\)/);
-  assert.match(liquidGlassCss, /mask-composite:\s*xor/);
-  assert.match(liquidGlassCss, /content-box exclude/);
-  assert.match(liquidGlassCss, /linear-gradient\(\s*180deg,\s*rgba\(255,\s*255,\s*255,\s*var\(--lg-glass-sheen\)\)/);
-  assert.match(liquidGlassCss, /rgba\(0,\s*0,\s*0,\s*0\.35\)/);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.scroll-edge\s*\{[^}]*backdrop-filter:\s*blur\(6px\)/s);
+  assert.doesNotMatch(liquidGlassCss, /(?:linear|radial|conic)-gradient\(/);
+  assert.match(liquidGlassCss, /--md-ambient-bg:\s*none;/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\]\s*\{[^}]*background-color:\s*var\(--lg-ground\);/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] body\.app-shell\s*\{[^}]*background-image:\s*none;/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] #account-pill,[\s\S]*?#about-open,[\s\S]*?#view-subtitle,[\s\S]*?\.brand-title > span\s*\{\s*display:\s*none;/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.brand-title \.app-brand-icon\s*\{[^}]*width:\s*48px;[^}]*height:\s*48px;/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.app-nav\.is-loupe-dragging \.lg-tab-loupe\s*\{[^}]*top:\s*-6px;[^}]*height:\s*74px;/s);
+  assert.match(liquidGlassCss, /scale\(1\.26\)/);
+  assert.match(refractionJs, /function initGlassTabBar\(\)/);
+  assert.match(liquidGlassCss, /#library-tabs \.chip,[\s\S]*?flex:\s*0 0 auto;[\s\S]*?flex-shrink:\s*0;[\s\S]*?min-width:\s*max-content;/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.track-thumb,[\s\S]*?width:\s*48px;[\s\S]*?height:\s*48px;[\s\S]*?border-radius:\s*var\(--lg-radius-thumb\);/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.track-inline-action\s*\{\s*display:\s*none;/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.track-more-btn\s*\{[^}]*display:\s*inline-flex;/s);
   assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] #welcome-section\.welcome-content,[\s\S]*?background:\s*transparent;[\s\S]*?backdrop-filter:\s*none;/);
   assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.surface-card,[\s\S]*?background:\s*var\(--lg-surface\);[\s\S]*?backdrop-filter:\s*none;/);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.top-bar\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*background:\s*transparent;/s);
-  assert.match(liquidGlassCss, /@media\s*\(max-width:\s*599px\)\s*\{\s*html\[data-design="liquid-glass"\] #view-subtitle\s*\{\s*display:\s*none;/s);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.app-nav \.nav-label\s*\{[^}]*position:\s*static;[^}]*clip-path:\s*none;[^}]*font-size:\s*11px;/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.top-bar,[\s\S]*?position:\s*relative;[\s\S]*?background:\s*transparent;/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.app-nav \.nav-btn \.nav-label,[\s\S]*?position:\s*static;[\s\S]*?clip-path:\s*none;[\s\S]*?font-size:\s*10px;/s);
   assert.match(liquidGlassCss, /min-width:\s*44px;\s*min-height:\s*44px;/);
   assert.match(liquidGlassCss, /env\(safe-area-inset-top/);
   assert.match(liquidGlassCss, /env\(safe-area-inset-bottom/);
   assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] \.app-nav[\s\S]*?border-radius:\s*var\(--lg-radius-capsule\)/);
-  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] #music-player\.now-playing-bar[\s\S]*?border-radius:\s*var\(--lg-radius-capsule\)/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] #music-player\.now-playing-bar[\s\S]*?border-radius:\s*26px;/);
   assert.match(liquidGlassCss, /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/);
   assert.match(liquidGlassCss, /@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
   assert.match(liquidGlassCss, /@media\s*\(prefers-contrast:\s*more\)/);
