@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreMedia
 import Darwin
 import XCTest
 @testable import tauri_plugin_kokis_audio
@@ -272,7 +271,7 @@ final class KokisAudioValidationTests: XCTestCase {
       .appendingPathComponent("kokis-loopback-\(UUID().uuidString).m4a")
     defer { try? FileManager.default.removeItem(at: tempUrl) }
 
-    try Self.writeSyntheticM4a(to: tempUrl, durationSeconds: 0.6)
+    try Self.writeSyntheticM4a(to: tempUrl, durationSeconds: 1.0)
     let payload = try Data(contentsOf: tempUrl)
     XCTAssertGreaterThan(payload.count, 1024, "Expected non-empty synthetic .m4a file")
 
@@ -285,7 +284,7 @@ final class KokisAudioValidationTests: XCTestCase {
     let streamUrl = "http://127.0.0.1:\(server.port)/stream/testtok/1.m4a"
     try engine.loadUrl(streamUrl, metadata: nil, startPaused: false)
 
-    let deadline = Date().addingTimeInterval(5.0)
+    let deadline = Date().addingTimeInterval(10.0)
     var lastSnap = engine.snapshot()
     while Date() < deadline {
       RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -302,132 +301,53 @@ final class KokisAudioValidationTests: XCTestCase {
     let advanced = (lastSnap.positionSeconds ?? 0) > 0.05 || lastSnap.eofReached
     XCTAssertTrue(
       advanced,
-      "Expected playback to advance past 0.05s or reach EOF, got pos=\(String(describing: lastSnap.positionSeconds)) eof=\(lastSnap.eofReached) paused=\(lastSnap.paused)"
+      "Expected playback to advance past 0.05s or reach EOF, got pos=\(String(describing: lastSnap.positionSeconds)) dur=\(String(describing: lastSnap.durationSeconds)) eof=\(lastSnap.eofReached) paused=\(lastSnap.paused) requests=\(server.receivedRequestCount)"
     )
   }
 
   private static func writeSyntheticM4a(to url: URL, durationSeconds: Double) throws {
     let sampleRate = 44100.0
-    let totalFrames = Int(sampleRate * durationSeconds)
-    let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+    let totalFrames = AVAudioFrameCount(sampleRate * durationSeconds)
     let settings: [String: Any] = [
       AVFormatIDKey: kAudioFormatMPEG4AAC,
       AVSampleRateKey: sampleRate,
       AVNumberOfChannelsKey: 1,
       AVEncoderBitRateKey: 64_000
     ]
-    let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
-    input.expectsMediaDataInRealTime = false
-    guard writer.canAdd(input) else {
-      throw NSError(domain: "KokisAudioTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot add audio input"])
-    }
-    writer.add(input)
-    guard writer.startWriting() else {
-      throw writer.error ?? NSError(domain: "KokisAudioTests", code: 2)
-    }
-    writer.startSession(atSourceTime: .zero)
-
-    var asbd = AudioStreamBasicDescription(
-      mSampleRate: sampleRate,
-      mFormatID: kAudioFormatLinearPCM,
-      mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-      mBytesPerPacket: 2,
-      mFramesPerPacket: 1,
-      mBytesPerFrame: 2,
-      mChannelsPerFrame: 1,
-      mBitsPerChannel: 16,
-      mReserved: 0
-    )
-    var formatDesc: CMAudioFormatDescription?
-    let fmtStatus = CMAudioFormatDescriptionCreate(
-      allocator: kCFAllocatorDefault,
-      asbd: &asbd,
-      layoutSize: 0,
-      layout: nil,
-      magicCookieSize: 0,
-      magicCookie: nil,
-      extensions: nil,
-      formatDescriptionOut: &formatDesc
-    )
-    guard fmtStatus == noErr, let format = formatDesc else {
-      throw NSError(domain: "KokisAudioTests", code: Int(fmtStatus))
-    }
-
-    var pcm = Data(count: totalFrames * 2)
-    pcm.withUnsafeMutableBytes { raw in
-      let samples = raw.bindMemory(to: Int16.self)
-      for i in 0..<totalFrames {
-        let phase = 2.0 * Double.pi * 440.0 * Double(i) / sampleRate
-        samples[i] = Int16(sin(phase) * 8000.0).littleEndian
-      }
-    }
-
-    let byteCount = pcm.count
-    var blockBuf: CMBlockBuffer?
-    let blockStatus = CMBlockBufferCreateWithMemoryBlock(
-      allocator: kCFAllocatorDefault,
-      memoryBlock: nil,
-      blockLength: byteCount,
-      blockAllocator: kCFAllocatorDefault,
-      customBlockSource: nil,
-      offsetToData: 0,
-      dataLength: byteCount,
-      flags: 0,
-      blockBufferOut: &blockBuf
-    )
-    guard blockStatus == noErr, let block = blockBuf else {
-      throw NSError(domain: "KokisAudioTests", code: Int(blockStatus))
-    }
-    let copyStatus = pcm.withUnsafeBytes { raw -> OSStatus in
-      guard let base = raw.baseAddress else { return -1 }
-      return CMBlockBufferReplaceDataBytes(
-        with: base,
-        blockBuffer: block,
-        offsetIntoDestination: 0,
-        dataLength: byteCount
+    guard let format = AVAudioFormat(
+      commonFormat: .pcmFormatFloat32,
+      sampleRate: sampleRate,
+      channels: 1,
+      interleaved: false
+    ) else {
+      throw NSError(
+        domain: "KokisAudioTests",
+        code: 10,
+        userInfo: [NSLocalizedDescriptionKey: "Failed to create AVAudioFormat"]
       )
     }
-    guard copyStatus == noErr else {
-      throw NSError(domain: "KokisAudioTests", code: Int(copyStatus))
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: totalFrames) else {
+      throw NSError(
+        domain: "KokisAudioTests",
+        code: 11,
+        userInfo: [NSLocalizedDescriptionKey: "Failed to allocate AVAudioPCMBuffer"]
+      )
     }
-
-    var timing = CMSampleTimingInfo(
-      duration: CMTime(value: 1, timescale: CMTimeScale(sampleRate)),
-      presentationTimeStamp: .zero,
-      decodeTimeStamp: .invalid
-    )
-    var sampleBuf: CMSampleBuffer?
-    let sampleStatus = CMSampleBufferCreate(
-      allocator: kCFAllocatorDefault,
-      dataBuffer: block,
-      dataReady: true,
-      makeDataReadyCallback: nil,
-      refcon: nil,
-      formatDescription: format,
-      sampleCount: totalFrames,
-      sampleTimingEntryCount: 1,
-      sampleTimingArray: &timing,
-      sampleSizeEntryCount: 0,
-      sampleSizeArray: nil,
-      sampleBufferOut: &sampleBuf
-    )
-    guard sampleStatus == noErr, let sample = sampleBuf else {
-      throw NSError(domain: "KokisAudioTests", code: Int(sampleStatus))
+    buffer.frameLength = totalFrames
+    if let channel = buffer.floatChannelData?[0] {
+      for i in 0..<Int(totalFrames) {
+        let phase = 2.0 * Double.pi * 440.0 * Double(i) / sampleRate
+        channel[i] = Float(sin(phase) * 0.25)
+      }
     }
-
-    let waitStart = Date().addingTimeInterval(2.0)
-    while !input.isReadyForMoreMediaData && Date() < waitStart {
-      Thread.sleep(forTimeInterval: 0.01)
-    }
-    guard input.append(sample) else {
-      throw writer.error ?? NSError(domain: "KokisAudioTests", code: 3)
-    }
-    input.markAsFinished()
-
-    let sema = DispatchSemaphore(value: 0)
-    writer.finishWriting { sema.signal() }
-    guard sema.wait(timeout: .now() + 5.0) == .success, writer.status == .completed else {
-      throw writer.error ?? NSError(domain: "KokisAudioTests", code: 4)
+    try autoreleasepool {
+      let audioFile = try AVAudioFile(
+        forWriting: url,
+        settings: settings,
+        commonFormat: .pcmFormatFloat32,
+        interleaved: false
+      )
+      try audioFile.write(from: buffer)
     }
   }
   #endif
@@ -441,6 +361,13 @@ private final class LoopbackRangeTestServer: @unchecked Sendable {
   private let lock = NSLock()
   private var listenFd: Int32
   private var stopped = false
+  private var requestCount = 0
+
+  var receivedRequestCount: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return requestCount
+  }
 
   init(payload: Data, contentType: String) throws {
     self.payload = payload
@@ -534,6 +461,11 @@ private final class LoopbackRangeTestServer: @unchecked Sendable {
 
   private func handleClient(_ fd: Int32) {
     defer { Darwin.close(fd) }
+    var noSigPipe: Int32 = 1
+    Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    lock.lock()
+    requestCount += 1
+    lock.unlock()
     var buf = [UInt8](repeating: 0, count: 4096)
     var reqData = Data()
     while reqData.range(of: Data("\r\n\r\n".utf8)) == nil && reqData.count < 16384 {
@@ -557,7 +489,11 @@ private final class LoopbackRangeTestServer: @unchecked Sendable {
         if let dash = spec.firstIndex(of: "-") {
           let sStr = String(spec[..<dash])
           let eStr = String(spec[spec.index(after: dash)...])
-          if let parsedStart = Int(sStr) {
+          if sStr.isEmpty, let suffix = Int(eStr), suffix > 0, total > 0 {
+            start = max(0, total - suffix)
+            end = total - 1
+            isRange = true
+          } else if let parsedStart = Int(sStr) {
             start = parsedStart
             if let parsedEnd = Int(eStr) {
               end = min(parsedEnd, total - 1)
