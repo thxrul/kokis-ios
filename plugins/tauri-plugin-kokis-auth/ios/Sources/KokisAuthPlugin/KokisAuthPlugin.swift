@@ -181,6 +181,6 @@ public final class KokisAuthPlugin: Plugin {
 }
 
 @_cdecl("init_plugin_kokis_auth")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return KokisAuthPlugin()
 }

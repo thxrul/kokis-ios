@@ -103,13 +103,13 @@ jobs:
 
               First public beta release of **Kokis iOS** — a native YouTube Music client for iOS built with **Rust**, **Tauri v2**, and **Liquid Glass**.
 
-              - **Liquid Glass UI:** Optical translucent design (`web/liquid-glass.css` + runtime `UIGlassEffect` / `UIVisualEffectView` underlay), floating capsule navigation & mini-player, swipe gestures, and haptics.
+              - **Liquid Glass UI:** Apple Liquid Glass design (`web/liquid-glass.css` + `web/refraction.js` rim refraction over an opaque theme-matched WebView ground), floating capsule navigation & mini-player, swipe gestures, and haptics.
               - **Audio & Security:** **AVQueuePlayer** + `MTAudioProcessingTap` 10-band biquad EQ, **iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`), non-persistent `WKWebView` login, and optional CarPlay.
               - **Android:** See [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android) for the Material 3 Android app.
 
               ## Installation (iOS 15+ ARM64)
               1. Download the `*-ios-arm64-unsigned.ipa` asset below and sideload with **AltStore**, **SideStore**, or **Sideloadly** (re-signs with your Apple ID).
-              2. Or download the `*-ios-simulator.zip` asset to extract and run in Xcode's iOS Simulator (`x86_64` — native on Intel Macs, Rosetta Simulator on Apple Silicon).
+              2. Or download the `*-ios-simulator.zip` asset to extract and run in Xcode's iOS Simulator (`arm64` — native on Apple Silicon Macs).
 
               ## Assets
 

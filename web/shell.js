@@ -1439,6 +1439,7 @@
     if (getCurrentPlatform() === 'ios') {
       syncNativeLiquidGlass();
     }
+    window.LiquidGlassRefraction?.refresh?.();
     const currentTrack = window.__KYUUTUBE_PLAYER__?.getState?.().currentTrack;
     syncAppBgArt(currentTrack && currentTrack.thumbnail_url);
     if (currentTrack && animatedCovers) resolveAnimatedCover(currentTrack);
@@ -4042,7 +4043,13 @@
     try {
       const loaded = await invoke('settings_get');
       if (loaded && typeof loaded === 'object') {
+        const preservedTheme = getCurrentPlatform() === 'ios' && !isThemeExplicitlySet()
+          ? resolveIosSystemTheme()
+          : null;
         settingsState = { ...settingsState, ...loaded };
+        if (preservedTheme && VALID_THEMES.has(preservedTheme)) {
+          settingsState.theme = preservedTheme;
+        }
       }
     } catch (_) { /* Keep current defaults if settings store is not ready. */ }
     try {
@@ -5672,16 +5679,24 @@
     }
 
     // Settings: Theme / Contrast / Palette & All Customization Controls
-    const bindChoiceGroup = (groupId, dataKey, fieldName, transform = (v) => v) => {
+    const bindChoiceGroup = (groupId, dataKey, fieldName, transform = (v) => v, onSelect = null) => {
       const group = $(groupId);
       if (!group || !group.children) return;
       for (const btn of Array.from(group.children)) {
         const val = btn.dataset ? btn.dataset[dataKey] : null;
         if (!val) continue;
-        btn.onclick = () => { settingsState[fieldName] = transform(val); saveSettings(); };
+        btn.onclick = () => {
+          if (typeof onSelect === 'function') onSelect(val);
+          settingsState[fieldName] = transform(val);
+          saveSettings();
+        };
       }
     };
-    bindChoiceGroup('theme-mode-group', 'themeChoice', 'theme');
+    bindChoiceGroup('theme-mode-group', 'themeChoice', 'theme', (v) => v, () => {
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(THEME_EXPLICIT_KEY, '1');
+      } catch (_) { /* Storage unavailable. */ }
+    });
     bindChoiceGroup('contrast-group', 'contrastChoice', 'contrast');
     const designSystemGroup = $('design-system-group');
     if (designSystemGroup && designSystemGroup.children) {
@@ -6500,6 +6515,36 @@
   const VALID_DESIGNS = new Set(['material3', 'liquid-glass']);
   const VALID_HAPTIC_STYLES = new Set(['light', 'medium', 'heavy', 'selection', 'success', 'warning', 'error']);
   const DESIGN_OVERRIDE_KEY = 'kokis.designOverride';
+  const THEME_EXPLICIT_KEY = 'kokis.themeExplicit';
+
+  function isThemeExplicitlySet() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return localStorage.getItem(THEME_EXPLICIT_KEY) === '1';
+      }
+    } catch (_) { /* Storage unavailable. */ }
+    return false;
+  }
+
+  function getSystemColorSchemeTheme() {
+    try {
+      if (typeof window.matchMedia === 'function') {
+        if (window.matchMedia('(prefers-color-scheme: light)').matches) return 'light';
+        if (window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+      }
+    } catch (_) { /* matchMedia unavailable. */ }
+    return null;
+  }
+
+  function resolveIosSystemTheme() {
+    if (lastSystemAppearance && typeof lastSystemAppearance === 'object') {
+      const dm = lastSystemAppearance.darkMode !== undefined
+        ? lastSystemAppearance.darkMode
+        : lastSystemAppearance.dark_mode;
+      if (typeof dm === 'boolean') return dm ? 'dark' : 'light';
+    }
+    return getSystemColorSchemeTheme();
+  }
 
   function normalizePlatformOs(rawOs) {
     const os = String(rawOs || '').trim().toLowerCase();
@@ -6636,6 +6681,16 @@
     }
 
     const platform = getCurrentPlatform();
+    const rawDarkMode = appearance.darkMode !== undefined
+      ? appearance.darkMode
+      : appearance.dark_mode;
+    if (platform === 'ios' && typeof rawDarkMode === 'boolean' && !isThemeExplicitlySet()) {
+      const nextTheme = rawDarkMode ? 'dark' : 'light';
+      settingsState.theme = nextTheme;
+      applyThemeTokens();
+      syncSystemBars(settingsState.theme === 'light');
+    }
+
     const rawSeed = appearance.materialYouSeedHex !== undefined
       ? appearance.materialYouSeedHex
       : appearance.material_you_seed_hex;
@@ -6702,6 +6757,7 @@
     } else if (design !== 'liquid-glass') {
       syncNativeLiquidGlass(false);
     }
+    window.LiquidGlassRefraction?.refresh?.();
     return { platform: os, design };
   }
 
@@ -6959,6 +7015,13 @@
       result = applyPlatformDesign(info);
     } catch (_) {
       result = applyPlatformDesign({ os: 'desktop', default_design: 'material3' });
+    }
+    if (result && result.platform === 'ios' && !isThemeExplicitlySet()) {
+      const sysTheme = getSystemColorSchemeTheme();
+      if (sysTheme && VALID_THEMES.has(sysTheme) && settingsState.theme !== sysTheme) {
+        settingsState.theme = sysTheme;
+        applyThemeTokens();
+      }
     }
     if (isMobilePlatform()) {
       syncSystemBars(settingsState.theme === 'light');

@@ -10,6 +10,7 @@
   <script src="native-account.js" defer></script>
   <script src="music.js" defer></script>
   <script src="shell.js" defer></script>
+  <script src="refraction.js" defer></script>
 </head>
 <body class="app-shell">
   <div id="app-bg-art" class="app-bg-art" aria-hidden="true"></div>
@@ -32,7 +33,7 @@
     </div>
   </header>
 
-  <nav class="app-nav" aria-label="Primary navigation">
+  <nav class="app-nav" aria-label="Primary navigation" data-refract>
     <div class="nav-items">
       <button id="nav-home" class="nav-btn" type="button" data-view="home" aria-current="page" aria-label="Home" title="Home">
         <span class="nav-indicator" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>
@@ -64,7 +65,7 @@
   </aside>
 
   <div class="app-workspace">
-    <header class="top-bar">
+    <header class="top-bar" data-refract>
       <div class="top-bar-left">
         <span class="brand-title"><img src="kokis-icon.png" class="app-brand-icon app-brand-icon--sm" alt="" aria-hidden="true"><span>Kokis Mobile</span></span>
         <span id="view-subtitle" class="muted">Home</span>
@@ -75,12 +76,13 @@
         <button id="about-open" class="text-button" type="button">About</button>
       </div>
     </header>
+    <div class="scroll-edge" aria-hidden="true"></div>
 
     <main class="app-main" id="main">
       <!-- ==================== VIEW: HOME ==================== -->
       <section id="view-home" data-panel="home" aria-labelledby="welcome-heading">
         <section id="music-browser" class="home-search-bar" hidden aria-label="Search music">
-          <form id="music-search" class="search-pill-form">
+          <form id="music-search" class="search-pill-form" data-refract>
             <button id="search-music" class="search-icon-btn" type="submit" aria-label="Search" title="Search">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
             </button>
@@ -777,7 +779,7 @@
     </aside>
 
     <!-- ==================== PERSISTENT NOW-PLAYING BAR ==================== -->
-    <section id="music-player" class="player now-playing-bar" hidden aria-labelledby="playing-title">
+    <section id="music-player" class="player now-playing-bar" hidden aria-labelledby="playing-title" data-refract>
       <div class="np-meta">
         <button id="playing-art" class="np-art np-open-lyrics" type="button" aria-label="Open full-screen lyrics" title="Open full-screen lyrics">♪</button>
         <div class="np-text">
@@ -961,7 +963,7 @@
       </div>
     </div>
     <div id="sheet-focus-zone" class="sheet-focus-zone">
-      <div id="sheet-focus-bar" class="sheet-focus-bar" role="group" aria-label="Now playing controls">
+      <div id="sheet-focus-bar" class="sheet-focus-bar" role="group" aria-label="Now playing controls" data-refract>
         <button id="sheet-focus-art" class="sheet-focus-art" type="button" aria-label="Show album art and controls" title="Show album art and controls"></button>
         <div class="sheet-focus-meta">
           <strong id="sheet-focus-title">Now playing</strong>

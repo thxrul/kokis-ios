@@ -122,6 +122,6 @@ public final class KokisAudioPlugin: Plugin {
 }
 
 @_cdecl("init_plugin_kokis_audio")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return KokisAudioPlugin()
 }

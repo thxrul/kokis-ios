@@ -1,5 +1,9 @@
 import Foundation
 import XCTest
+#if canImport(UIKit) && canImport(WebKit)
+import UIKit
+import WebKit
+#endif
 @testable import tauri_plugin_kokis_platform
 
 final class KokisPlatformValidationTests: XCTestCase {
@@ -488,4 +492,55 @@ final class KokisPlatformValidationTests: XCTestCase {
     XCTAssertEqual(ackJson, "{\"ok\":true}")
     XCTAssertEqual(try decoder.decode(AckResponse.self, from: Data(ackJson.utf8)), AckResponse(ok: true))
   }
+
+  #if canImport(UIKit) && canImport(WebKit)
+  func testLiquidGlassBackdropKeepsOpaqueGroundAndReturnsAppliedFalse() {
+    let container = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let webView = WKWebView(frame: container.bounds)
+    webView.isOpaque = false
+    webView.backgroundColor = .clear
+    webView.scrollView.backgroundColor = .clear
+    container.addSubview(webView)
+
+    let backdrop = KokisLiquidGlassBackdrop()
+    backdrop.setPreferredColorScheme(darkIcons: false, webView: webView)
+    XCTAssertTrue(webView.isOpaque)
+    XCTAssertEqual(webView.backgroundColor, KokisLiquidGlassBackdrop.darkGroundColor)
+    XCTAssertEqual(webView.scrollView.backgroundColor, KokisLiquidGlassBackdrop.darkGroundColor)
+
+    let darkResponse = backdrop.configure(
+      webView: webView,
+      enabled: true,
+      style: "regular",
+      bottomInsetPx: 88.0
+    )
+    XCTAssertFalse(darkResponse.applied)
+    XCTAssertEqual(container.subviews.count, 1)
+    XCTAssertTrue(webView.isOpaque)
+    XCTAssertEqual(webView.backgroundColor, KokisLiquidGlassBackdrop.darkGroundColor)
+
+    backdrop.setPreferredColorScheme(darkIcons: true, webView: webView)
+    XCTAssertTrue(webView.isOpaque)
+    XCTAssertEqual(webView.backgroundColor, KokisLiquidGlassBackdrop.lightGroundColor)
+    XCTAssertEqual(webView.scrollView.backgroundColor, KokisLiquidGlassBackdrop.lightGroundColor)
+
+    var dr: CGFloat = 0, dg: CGFloat = 0, db: CGFloat = 0, da: CGFloat = 0
+    XCTAssertTrue(KokisLiquidGlassBackdrop.darkGroundColor.getRed(&dr, green: &dg, blue: &db, alpha: &da))
+    XCTAssertEqual(dr * 255.0, 19.0, accuracy: 0.01)
+    XCTAssertEqual(dg * 255.0, 19.0, accuracy: 0.01)
+    XCTAssertEqual(db * 255.0, 22.0, accuracy: 0.01)
+    XCTAssertEqual(da, 1.0, accuracy: 0.001)
+
+    var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0, la: CGFloat = 0
+    XCTAssertTrue(KokisLiquidGlassBackdrop.lightGroundColor.getRed(&lr, green: &lg, blue: &lb, alpha: &la))
+    XCTAssertEqual(lr * 255.0, 242.0, accuracy: 0.01)
+    XCTAssertEqual(lg * 255.0, 242.0, accuracy: 0.01)
+    XCTAssertEqual(lb * 255.0, 247.0, accuracy: 0.01)
+    XCTAssertEqual(la, 1.0, accuracy: 0.001)
+
+    backdrop.teardown(webView: webView)
+    XCTAssertTrue(webView.isOpaque)
+    XCTAssertEqual(webView.backgroundColor, KokisLiquidGlassBackdrop.lightGroundColor)
+  }
+  #endif
 }

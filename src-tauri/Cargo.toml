@@ -16,7 +16,7 @@ kyuutube-youtube-account = { path = "../crates/youtube-account" }
 kyuutube-core = { path = "../crates/kyuutube-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tauri = { version = "2.12", features = [] }
+tauri = { version = "2.13.1", features = [] }
 tauri-plugin-kokis-audio = { path = "../plugins/tauri-plugin-kokis-audio" }
 tauri-plugin-kokis-auth = { path = "../plugins/tauri-plugin-kokis-auth" }
 tauri-plugin-kokis-platform = { path = "../plugins/tauri-plugin-kokis-platform" }
@@ -29,4 +29,4 @@ kyuutube-audio-spike = { path = "../crates/audio-spike" }
 kyuutube-audio-spike = { path = "../crates/audio-spike", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "2.0.2", features = ["v2_16"] }
+webkit2gtk = { version = "3", features = ["v2_16"] }

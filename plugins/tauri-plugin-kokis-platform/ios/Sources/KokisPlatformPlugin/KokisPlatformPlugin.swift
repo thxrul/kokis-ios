@@ -42,8 +42,8 @@ extension SystemAppearanceResponse {
 }
 
 /// Tauri v2 iOS native platform UX plugin providing UIKit haptics, Dynamic Type & accessibility
-/// appearance snapshots, optional runtime `UIGlassEffect` / `UIVisualEffectView` Liquid Glass
-/// backdrop management, native Share Sheet presentation, and CarPlay browse integration.
+/// appearance snapshots, opaque Apple theme ground management for `WKWebView`, native Share Sheet
+/// presentation, and CarPlay browse integration.
 public final class KokisPlatformPlugin: Plugin {
   private weak var webView: WKWebView?
   private let hapticsAndAppearance = KokisHapticsAndAppearance()
@@ -64,6 +64,7 @@ public final class KokisPlatformPlugin: Plugin {
   @objc public override func load(webview: WKWebView) {
     super.load(webview: webview)
     self.webView = webview
+    liquidGlassBackdrop.applyOpaqueGround(webView: webview)
     wireCallbacks()
     hapticsAndAppearance.startObserving { [weak self] in
       self?.manager.viewController
@@ -128,7 +129,10 @@ public final class KokisPlatformPlugin: Plugin {
           invoke.reject("Platform plugin unavailable")
           return
         }
-        self.liquidGlassBackdrop.setPreferredColorScheme(darkIcons: args.darkIcons)
+        self.liquidGlassBackdrop.setPreferredColorScheme(
+          darkIcons: args.darkIcons,
+          webView: self.webView
+        )
         self.manager.viewController?.setNeedsStatusBarAppearanceUpdate()
         invoke.resolve(AckResponse(ok: true))
       }
@@ -240,6 +244,6 @@ public final class KokisPlatformPlugin: Plugin {
 }
 
 @_cdecl("init_plugin_kokis_platform")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return KokisPlatformPlugin()
 }

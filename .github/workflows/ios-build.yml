@@ -26,7 +26,7 @@ concurrency:
 jobs:
   ios-build:
     name: Build iOS (${{ github.event_name == 'pull_request' && 'simulator' || (startsWith(github.ref, 'refs/tags/v') && 'archive' || inputs.build_type || 'simulator') }})
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: always
@@ -36,14 +36,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Select Xcode 16+
+      - name: Select Xcode 27.2 (or highest Xcode 16+)
         run: |
           set -euo pipefail
           XCODE_APP="$(python3 - <<'PY'
           import plistlib, re
           from pathlib import Path
+          preferred = Path("/Applications/Xcode_27.2.app")
+          if (preferred / "Contents" / "Info.plist").is_file():
+              print(str(preferred))
+              raise SystemExit(0)
           candidates = []
-          for app in Path("/Applications").glob("Xcode*.app"):
+          for app in sorted(Path("/Applications").glob("Xcode*.app")):
               info_plist = app / "Contents" / "Info.plist"
               if not info_plist.is_file():
                   continue
@@ -53,11 +57,17 @@ jobs:
                   continue
               ver_str = str(info.get("CFBundleShortVersionString", "0"))
               nums = tuple(int(p) for p in re.findall(r"[0-9]+", ver_str))
-              if nums and nums[0] >= 16:
-                  candidates.append((nums, str(app)))
+              if not nums or nums[0] < 16:
+                  continue
+              name_lower = app.name.lower()
+              is_prerelease = any(tag in name_lower for tag in ("beta", "rc", "release_candidate", "seed"))
+              if nums[:2] == (27, 2) and not is_prerelease:
+                  print(str(app))
+                  raise SystemExit(0)
+              candidates.append((0 if is_prerelease else 1, nums, str(app)))
           if candidates:
               candidates.sort()
-              print(candidates[-1][1])
+              print(candidates[-1][2])
           PY
           )"
           if [ -n "$XCODE_APP" ]; then
@@ -94,8 +104,7 @@ jobs:
           rustup default stable
           rustup target add \
             aarch64-apple-ios \
-            aarch64-apple-ios-sim \
-            x86_64-apple-ios
+            aarch64-apple-ios-sim
           rustc --version
           cargo --version
 
@@ -106,30 +115,30 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: kokis-ios-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: kokis-ios-v2-${{ runner.os }}-${{ runner.arch }}-
+          key: kokis-ios-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: kokis-ios-v3-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Restore cached Tauri CLI 2.x
+      - name: Restore cached Tauri CLI 2.13.x
         id: tauri-cli-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cargo/bin/cargo-tauri
-          key: kokis-tauri-cli-${{ runner.os }}-${{ runner.arch }}-v2
+          key: kokis-tauri-cli-${{ runner.os }}-${{ runner.arch }}-v3
 
-      - name: Install Tauri CLI 2.x
+      - name: Install Tauri CLI 2.13.x
         run: |
           set -euo pipefail
           if ! cargo tauri --version >/dev/null 2>&1; then
-            cargo install tauri-cli --version "^2.0" --locked
+            cargo install tauri-cli --version "^2.13" --locked
           fi
           cargo tauri --version
 
-      - name: Save Tauri CLI 2.x cache
+      - name: Save Tauri CLI 2.13.x cache
         if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cargo/bin/cargo-tauri
-          key: kokis-tauri-cli-${{ runner.os }}-${{ runner.arch }}-v2
+          key: kokis-tauri-cli-${{ runner.os }}-${{ runner.arch }}-v3
 
       - name: Resolve build mode and semantic version
         id: meta
@@ -189,8 +198,8 @@ jobs:
             rm -rf "$XCODEGEN_ZIP" "$XCODEGEN_EXTRACT"
           fi
           # libimobiledevice (idevicesyslog) is only used for physical USB device log streaming,
-          # not CI project generation or xcodebuild; stubbing it avoids Homebrew compiling
-          # libimobiledevice + openssl@4 from source on macos-15-intel (no x86_64 bottles).
+          # not CI project generation or xcodebuild; stubbing it avoids Homebrew installing or
+          # building libimobiledevice + openssl on xcode-27 (arm64).
           if ! command -v idevicesyslog >/dev/null 2>&1; then
             printf '#!/bin/sh\nexit 0\n' > "${TOOLS_PREFIX}/bin/idevicesyslog"
             chmod +x "${TOOLS_PREFIX}/bin/idevicesyslog"
@@ -201,10 +210,10 @@ jobs:
           cargo tauri ios init --ci
           python3 tools/configure_mobile_project.py --ios
 
-      - name: Build Rust iOS Simulator library (and generate plugin Tauri Swift packages)
+      - name: Build Rust iOS Simulator library (arm64, and generate plugin Tauri Swift packages)
         run: |
           set -euo pipefail
-          cargo build --release --target x86_64-apple-ios --lib -p kokis-mobile
+          cargo build --release --target aarch64-apple-ios-sim --lib -p kokis-mobile
 
       - name: Run SwiftPM iOS plugin tests (KokisAudioTests, KokisAuthTests, KokisPlatformTests)
         run: |
@@ -330,11 +339,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Work around upstream tauri-apps/tauri#14453 on Xcode 26 + Intel macOS:
-          # cargo-mobile2 passes a named simulator destination (or no destination) to
-          # `xcodebuild archive`, causing Xcode 26 to fall back to `Any iOS Device`
-          # (iphoneos) where x86_64 is excluded and ARCHS becomes empty. Rewrite only
-          # `archive` calls to pass explicit generic archive destinations.
+          # Ensure `xcodebuild archive` uses explicit generic destinations and arm64 ARCHS on
+          # Xcode 27 + arm64 macOS (cargo-mobile2 omits -destination and ARCHS when
+          # cfg!(target_arch = "x86_64") is false, preventing fallback to Any iOS Device or
+          # unused x86_64 simulator slices). Rewrite only `archive` calls.
           REAL_XCODEBUILD="$(command -v xcodebuild)"
           SHIM_DIR="${RUNNER_TEMP}/xcodebuild-shim"
           mkdir -p "$SHIM_DIR"
@@ -371,6 +379,7 @@ jobs:
                           "generic/platform=iOS Simulator",
                           *cleaned,
                           "SUPPORTED_PLATFORMS=iphonesimulator",
+                          "ARCHS=arm64",
                           "ONLY_ACTIVE_ARCH=NO",
                       ]
                   else:
@@ -394,12 +403,13 @@ jobs:
           GEN
           export PATH="${SHIM_DIR}:${PATH}"
 
-          # 1. Unsigned iOS Simulator app bundle (.zip) via official Tauri CLI
-          #    On macos-15-intel (x86_64), cargo-mobile2 targets x86_64-apple-ios for Simulator.
-          cargo tauri ios build --target x86_64 --no-sign --ci
-          SIM_APP_BUNDLE="$(find src-tauri/gen/apple/build/x86_64 -maxdepth 2 -name '*.app' -type d | sort | head -n 1)"
+          # 1. Unsigned arm64 iOS Simulator app bundle (.zip) via official Tauri CLI
+          #    cargo-mobile2 key "aarch64-sim" uses triple aarch64-apple-ios-sim and outputs
+          #    under src-tauri/gen/apple/build/arm64-sim (target.arch == "arm64-sim").
+          cargo tauri ios build --target aarch64-sim --no-sign --ci
+          SIM_APP_BUNDLE="$(find src-tauri/gen/apple/build/arm64-sim -maxdepth 2 -name '*.app' -type d | sort | head -n 1)"
           if [ -z "$SIM_APP_BUNDLE" ]; then
-            echo "Built iOS Simulator .app bundle not found under src-tauri/gen/apple/build/x86_64" >&2
+            echo "Built iOS Simulator .app bundle not found under src-tauri/gen/apple/build/arm64-sim" >&2
             exit 1
           fi
           SIM_ZIP="${RUNNER_TEMP}/KokisMobile-${APP_VERSION}-ios-simulator.zip"

@@ -2959,10 +2959,10 @@ test('Phase 2 handleRemoteAudioAction dispatches play/pause/toggle/next/previous
   assert.match(shellSrc, /listenFn\(['"]kokis-audio:\/\/remote-action['"]/);
 });
 
-test('Phase 4 settings design toggle switches Auto / Material 3 / Liquid Glass, updates localStorage, aria-pressed, and iOS native glass', async () => {
+test('Phase 4 settings design toggle switches Auto / Material 3 / Liquid Glass, updates localStorage, aria-pressed, and keeps CSS glass active when applied is false', async () => {
   const ui = createHarness({
     get_platform_info: { os: 'ios', is_mobile: true, default_design: 'liquid-glass', audio_backend: 'avplayer-proxy' },
-    platform_configure_liquid_glass: ({ enabled }) => ({ applied: Boolean(enabled), nativeGlassAvailable: true }),
+    platform_configure_liquid_glass: () => ({ applied: false, nativeGlassAvailable: true }),
   });
   await tick();
   await tick();
@@ -2977,7 +2977,7 @@ test('Phase 4 settings design toggle switches Auto / Material 3 / Liquid Glass, 
   assert.equal(autoBtn.getAttribute('aria-pressed'), 'true');
   assert.equal(m3Btn.getAttribute('aria-pressed'), 'false');
   assert.equal(lgBtn.getAttribute('aria-pressed'), 'false');
-  assert.equal(ui.doc.documentElement.dataset.nativeGlass, 'true');
+  assert.equal(ui.doc.documentElement.dataset.nativeGlass, undefined);
 
   // Switch to Material 3 -> stores override, switches data-design, disables native glass, triggers selection haptic
   m3Btn.onclick();
@@ -2990,13 +2990,13 @@ test('Phase 4 settings design toggle switches Auto / Material 3 / Liquid Glass, 
   assert.ok(ui.calls.some((c) => c.command === 'platform_configure_liquid_glass' && c.args.enabled === false));
   assert.ok(ui.calls.some((c) => c.command === 'platform_haptic' && c.args.style === 'selection'));
 
-  // Switch to Liquid Glass explicitly
+  // Switch to Liquid Glass explicitly -> keeps data-native-glass unset when backend returns applied: false
   lgBtn.onclick();
   await tick();
   assert.equal(ui.storage.get('kokis.designOverride'), 'liquid-glass');
   assert.equal(ui.doc.documentElement.dataset.design, 'liquid-glass');
   assert.equal(lgBtn.getAttribute('aria-pressed'), 'true');
-  assert.equal(ui.doc.documentElement.dataset.nativeGlass, 'true');
+  assert.equal(ui.doc.documentElement.dataset.nativeGlass, undefined);
 
   // Switch back to Auto -> clears override and restores platform default (liquid-glass on iOS)
   autoBtn.onclick();
@@ -3120,7 +3120,7 @@ test('Phase 4 predictive back stack unwinds all 10 layers in exact order and syn
   assert.equal(backCalls[backCalls.length - 1].args.canGoBack, false);
 });
 
-test('Phase 4 applySystemAppearance handles Android Material You seed, Dynamic Type clamping, system bars, and iOS native glass', async () => {
+test('Phase 4 applySystemAppearance handles Android Material You seed, Dynamic Type clamping, system bars, and iOS darkMode sync', async () => {
   // 1. Android: Material You seed + Dynamic Type clamping + system bar contrast sync
   const android = createHarness({
     get_platform_info: { os: 'android', is_mobile: true, default_design: 'material3', audio_backend: 'media3-proxy' },
@@ -3156,23 +3156,44 @@ test('Phase 4 applySystemAppearance handles Android Material You seed, Dynamic T
   await tick();
   assert.ok(android.calls.some((c) => c.command === 'platform_set_system_bars' && c.args.darkIcons === true));
 
-  // 2. iOS: native Liquid Glass toggles data-native-glass="true" and respects reducedTransparency
+  // 2. iOS: auto-follows darkMode without explicit user choice, survives default backend dark theme, preserves explicit choice, and leaves data-native-glass unset when applied is false
   const ios = createHarness({
     get_platform_info: { os: 'ios', is_mobile: true, default_design: 'liquid-glass', audio_backend: 'avplayer-proxy' },
-    platform_configure_liquid_glass: ({ enabled }) => ({ applied: Boolean(enabled), nativeGlassAvailable: true }),
+    platform_system_appearance: { dynamicTypeScale: 1.0, reducedTransparency: false, nativeGlassAvailable: true, darkMode: false },
+    platform_configure_liquid_glass: () => ({ applied: false, nativeGlassAvailable: true }),
+    settings_get: {
+      theme: 'dark', contrast: 'standard', palette: 'violet',
+      audio_fx: { eq_enabled: false, eq_preset: 'flat', eq_bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], tempo: 1.0, pitch: 1.0, normalize: false, skip_silence: false, gapless: true, quality: 'high' },
+    },
   });
   await tick();
   await tick();
   const iShell = ios.win.__KYUUTUBE_SHELL__;
 
-  await iShell.applySystemAppearance({ dynamicTypeScale: 1.2, reducedTransparency: false });
-  assert.equal(ios.doc.documentElement.style.getPropertyValue('--kyuu-dynamic-type-scale'), '1.2');
-  assert.equal(ios.doc.documentElement.dataset.nativeGlass, 'true');
+  assert.equal(ios.doc.documentElement.dataset.theme, 'light');
+  assert.equal(ios.storage.has('kokis.themeExplicit'), false);
+  assert.ok(ios.calls.some((c) => c.command === 'platform_set_system_bars' && c.args.darkIcons === true));
+  assert.equal(ios.doc.documentElement.dataset.nativeGlass, undefined);
 
-  await iShell.applySystemAppearance({ dynamicTypeScale: 1.2, reducedTransparency: true });
+  await iShell.applySystemAppearance({ dynamicTypeScale: 1.2, reducedTransparency: false, darkMode: true });
+  assert.equal(ios.doc.documentElement.style.getPropertyValue('--kyuu-dynamic-type-scale'), '1.2');
+  assert.equal(ios.doc.documentElement.dataset.theme, 'dark');
+  assert.equal(ios.doc.documentElement.dataset.nativeGlass, undefined);
+
+  await iShell.applySystemAppearance({ dynamicTypeScale: 1.2, reducedTransparency: true, darkMode: false });
+  assert.equal(ios.doc.documentElement.dataset.theme, 'light');
   assert.equal(ios.doc.documentElement.dataset.nativeGlass, undefined);
   const glassCalls = ios.calls.filter((c) => c.command === 'platform_configure_liquid_glass');
   assert.equal(glassCalls[glassCalls.length - 1].args.enabled, false);
+
+  // Explicit user click locks theme choice against subsequent system appearance changes
+  const darkBtn = ios.get('theme-mode-group').children.find((b) => b.dataset.themeChoice === 'dark');
+  darkBtn.onclick();
+  await tick();
+  assert.equal(ios.storage.get('kokis.themeExplicit'), '1');
+  assert.equal(ios.doc.documentElement.dataset.theme, 'dark');
+  await iShell.applySystemAppearance({ dynamicTypeScale: 1.0, reducedTransparency: false, darkMode: false });
+  assert.equal(ios.doc.documentElement.dataset.theme, 'dark');
 });
 
 test('Phase 4 swipe gestures dismiss Now Playing sheet on swipe-down and skip tracks on mini-player swipe-left/right', async () => {
