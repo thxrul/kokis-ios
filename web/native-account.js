@@ -66,9 +66,10 @@
   function messageFor(error) {
     const message = String(error);
     if (message.includes('did not verify this account')) return 'YouTube Music did not verify this account. Try finishing sign-in again.';
-    if (message.includes('Finish signing in')) return 'Finish signing in in the login window, then try again.';
+    if (message.includes('Complete sign-in on YouTube Music') || message.includes('Finish signing in')) return 'Finish signing in in the login window, then tap Done.';
     if (message.includes('not available in this build')) return 'Sign-in isn’t available in this build.';
-    if (/credential store|credentials|securely save/i.test(message) && !message.includes('Local credentials removed')) return 'Unlock your device’s password store, then try again.';
+    if (/-34018/.test(message)) return 'Keychain access isn’t available in this unsigned build (OSStatus -34018). Sign the app with your Apple ID to sign in.';
+    if (/iOS Keychain|OSStatus|credential store|credentials|securely save/i.test(message) && !message.includes('Local credentials removed')) return 'Unlock your device’s Keychain, then try again.';
     if (/revoked|expired|rejected authorization|Sign in with Google first/.test(message)) return 'Please sign in again.';
     if (message.includes('declined')) return 'Sign-in wasn’t completed.';
     if (message.includes('cancelled')) return 'Sign-in cancelled.';
@@ -81,7 +82,7 @@
   async function inspectSession() {
     const state = await invoke('account_status');
     available = true;
-    hasSession = state.has_session;
+    hasSession = Boolean(state && state.has_session);
   }
   async function run(task, signIn = false) {
     if (busy) return;
@@ -158,6 +159,12 @@
     status('');
     render();
   };
+  const leaveGuestMode = () => {
+    if (busy || verified) return;
+    guest = false;
+    status('');
+    render();
+  };
   $('google-sign-in').onclick = startSignIn;
   $('finish-sign-in').onclick = finishLogin;
   const guestBtn = $('continue-guest');
@@ -200,6 +207,7 @@
 
   window.__KYUUTUBE_ACCOUNT__ = {
     enterGuestMode,
+    leaveGuestMode,
     startSignIn,
     signOut,
     restore,

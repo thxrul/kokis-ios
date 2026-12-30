@@ -408,13 +408,15 @@ mod tests {
     }
 
     #[test]
-    fn validate_login_start_url_allows_only_music_youtube_https() {
+    fn validate_login_start_url_allows_music_youtube_and_google_service_login_https() {
         let valid = [
             "https://music.youtube.com/",
             "https://music.youtube.com",
             "https://music.youtube.com:443/",
             "https://MUSIC.YOUTUBE.COM/",
             "https://music.youtube.com/library",
+            "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F",
+            "https://ACCOUNTS.GOOGLE.COM:443/ServiceLogin",
         ];
         for url in valid {
             assert!(
@@ -426,11 +428,16 @@ mod tests {
         let rejected = [
             "",
             "http://music.youtube.com/",
+            "http://accounts.google.com/ServiceLogin",
             "https://music.youtube.com:8443/",
+            "https://accounts.google.com:8443/ServiceLogin",
             "https://user:pass@music.youtube.com/",
             "https://user@music.youtube.com/",
+            "https://user:pass@accounts.google.com/ServiceLogin",
             "https://www.youtube.com/",
             "https://accounts.google.com/",
+            "https://accounts.google.com/v3/signin",
+            "https://accounts.google.com/ServiceLogin/extra",
             "https://music.youtube.com.evil.com/",
             "https://evilmusic.youtube.com/",
             "javascript:alert(1)",

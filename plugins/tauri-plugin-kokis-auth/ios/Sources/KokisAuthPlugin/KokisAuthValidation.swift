@@ -142,15 +142,58 @@ public enum KokisAuthValidation {
     return url
   }
 
-  /// Validates that `raw` is an HTTPS URL on `music.youtube.com` (default/443 port, no userinfo).
+  /// Static infrastructure hosts required strictly by Google Sign-In / 2FA / reCAPTCHA subframes.
+  private static let allowedSubframeHosts: Set<String> = [
+    "ssl.gstatic.com",
+    "www.gstatic.com",
+    "fonts.gstatic.com",
+    "apis.google.com",
+    "content.googleapis.com",
+    "www.recaptcha.net",
+    "recaptcha.google.com"
+  ]
+
+  /// Validates an HTTPS URL strictly for non-main-frame subframes during Google Sign-In.
+  /// Main-frame navigation remains locked to `isAllowedLoginURL(...)`.
+  public static func isAllowedLoginSubframeURL(_ raw: String) -> URL? {
+    if let primary = isAllowedLoginURL(raw) {
+      return primary
+    }
+    guard !raw.isEmpty, raw.utf8.count <= maxLoginUrlBytes, !hasDisallowedUrlCharacters(raw),
+      let components = URLComponents(string: raw),
+      components.scheme?.lowercased() == "https",
+      components.user == nil, components.password == nil,
+      components.percentEncodedUser == nil, components.percentEncodedPassword == nil,
+      (components.port == nil || components.port == 443),
+      let rawHost = components.host, !rawHost.isEmpty
+    else {
+      return nil
+    }
+    let host = rawHost.lowercased()
+    let allowed = allowedSubframeHosts.contains(host) || host.hasSuffix(".gstatic.com")
+    guard allowed, let url = components.url, url.scheme?.lowercased() == "https",
+      url.host?.lowercased() == host, url.user == nil, url.password == nil,
+      (url.port == nil || url.port == 443)
+    else {
+      return nil
+    }
+    return url
+  }
+
+  /// Validates that `raw` is an HTTPS URL on `music.youtube.com` or
+  /// `accounts.google.com/ServiceLogin` (default/443 port, no userinfo).
   public static func isAllowedLoginStartURL(_ raw: String) -> URL? {
     guard let url = isAllowedLoginURL(raw) else {
       return nil
     }
-    guard url.host?.lowercased() == "music.youtube.com" else {
-      return nil
+    let host = url.host?.lowercased()
+    if host == "music.youtube.com" {
+      return url
     }
-    return url
+    if host == "accounts.google.com" && url.path == "/ServiceLogin" {
+      return url
+    }
+    return nil
   }
 
   /// Validates that a Keychain secret key consists of 1..=128 ASCII `[A-Za-z0-9._-]` bytes.
@@ -183,6 +226,28 @@ public enum KokisAuthValidation {
     return part.utf8.allSatisfy { byte in
       byte >= 0x20 && byte < 0x7F
     }
+  }
+
+  /// Returns `true` when `cookies` contains at least one non-empty signing cookie
+  /// and one non-empty identity cookie (fallback after settled-cookie polling expires).
+  public static func hasCompleteSessionCookies(_ cookies: [CookiePair]) -> Bool {
+    var hasSigning = false
+    var hasIdentity = false
+    for cookie in cookies {
+      if cookie.value.isEmpty {
+        continue
+      }
+      if authSigningCookieNames.contains(cookie.name) {
+        hasSigning = true
+      }
+      if sessionIdentityCookieNames.contains(cookie.name) {
+        hasIdentity = true
+      }
+      if hasSigning && hasIdentity {
+        return true
+      }
+    }
+    return false
   }
 
   /// Returns `true` when `cookies` contains at least one non-empty signing cookie,

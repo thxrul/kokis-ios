@@ -84,24 +84,53 @@ final class KokisAuthValidationTests: XCTestCase {
 
   // MARK: - Login Start URL
 
-  func testLoginStartUrlAllowsOnlyHttpsMusicYoutube() {
+  func testLoginStartUrlAllowsMusicYoutubeAndGoogleServiceLogin() {
     XCTAssertNotNil(isAllowedLoginStartURL("https://music.youtube.com/"))
     XCTAssertNotNil(isAllowedLoginStartURL("https://music.youtube.com/library"))
     XCTAssertNotNil(isAllowedLoginStartURL("https://MUSIC.YOUTUBE.COM:443/"))
+    XCTAssertNotNil(
+      isAllowedLoginStartURL(
+        "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
+      )
+    )
+    XCTAssertNotNil(isAllowedLoginStartURL("https://ACCOUNTS.GOOGLE.COM:443/ServiceLogin"))
 
     let rejected = [
       "",
       "http://music.youtube.com/",
+      "http://accounts.google.com/ServiceLogin",
       "https://www.youtube.com/",
       "https://youtube.com/",
-      "https://accounts.google.com/ServiceLogin",
+      "https://accounts.google.com/",
+      "https://accounts.google.com/v3/signin",
       "https://accounts.google.co.uk/ServiceLogin",
       "https://user:pass@music.youtube.com/",
+      "https://user:pass@accounts.google.com/ServiceLogin",
       "https://music.youtube.com:8443/"
     ]
     for candidate in rejected {
       XCTAssertNil(isAllowedLoginStartURL(candidate), "Expected start URL rejection for: \(candidate)")
     }
+  }
+
+  func testSubframeAllowlistAndCompleteCookies() {
+    XCTAssertNotNil(KokisAuthValidation.isAllowedLoginSubframeURL("https://ssl.gstatic.com/accounts/ui/logo.png"))
+    XCTAssertNotNil(KokisAuthValidation.isAllowedLoginSubframeURL("https://apis.google.com/js/api.js"))
+    XCTAssertNotNil(KokisAuthValidation.isAllowedLoginSubframeURL("https://www.recaptcha.net/recaptcha/api.js"))
+    XCTAssertNil(KokisAuthValidation.isAllowedLoginSubframeURL("https://evil.example.com/frame"))
+    XCTAssertNil(KokisAuthValidation.isAllowedLoginSubframeURL("http://ssl.gstatic.com/x"))
+
+    XCTAssertTrue(
+      KokisAuthValidation.hasCompleteSessionCookies([
+        CookiePair(name: "SAPISID", value: "sig"),
+        CookiePair(name: "SID", value: "id")
+      ])
+    )
+    XCTAssertFalse(
+      KokisAuthValidation.hasCompleteSessionCookies([
+        CookiePair(name: "SAPISID", value: "sig")
+      ])
+    )
   }
 
   // MARK: - Secret Key & Value Validation

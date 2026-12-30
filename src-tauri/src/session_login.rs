@@ -714,7 +714,7 @@ mod tests {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod mobile {
-    use super::shared::{build_cookie_header, has_complete_session_cookies, MUSIC};
+    use super::shared::{build_cookie_header, has_complete_session_cookies};
     use std::sync::Arc;
     use tauri_plugin_kokis_auth::KokisAuthExt;
 
@@ -728,10 +728,14 @@ mod mobile {
         let _ = app.kokis_auth().clear_login_data();
     }
 
+    const MOBILE_LOGIN_START: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
+
     pub(super) async fn begin_music_login(app: tauri::AppHandle) -> Result<(), String> {
-        tauri::async_runtime::spawn_blocking(move || app.kokis_auth().begin_login(MUSIC))
-            .await
-            .map_err(|_| "Login task failed".to_string())?
+        tauri::async_runtime::spawn_blocking(move || {
+            app.kokis_auth().begin_login(MOBILE_LOGIN_START)
+        })
+        .await
+        .map_err(|_| "Login task failed".to_string())?
     }
 
     pub(super) async fn finish_music_login(

@@ -206,7 +206,8 @@ pub fn validate_secret_value(value: &str) -> Result<(), String> {
 }
 
 /// Validates the initial URL passed to the isolated native login sheet:
-/// strictly HTTPS on `music.youtube.com` with no userinfo and no non-default port.
+/// strictly HTTPS on `music.youtube.com`, or `accounts.google.com/ServiceLogin`,
+/// with no userinfo and no non-default port.
 pub fn validate_login_start_url(url: &str) -> Result<(), String> {
     if url.is_empty() || url.len() > MAX_LOGIN_START_URL_LEN {
         return Err("Invalid login start URL length".into());
@@ -230,8 +231,13 @@ pub fn validate_login_start_url(url: &str) -> Result<(), String> {
     let Some(host) = parsed.host_str() else {
         return Err("Login start URL is missing a host".into());
     };
-    if !host.eq_ignore_ascii_case("music.youtube.com") {
-        return Err("Login start URL host must be music.youtube.com".into());
+    let is_music = host.eq_ignore_ascii_case("music.youtube.com");
+    let is_google_service_login =
+        host.eq_ignore_ascii_case("accounts.google.com") && parsed.path() == "/ServiceLogin";
+    if !is_music && !is_google_service_login {
+        return Err(
+            "Login start URL must be music.youtube.com or accounts.google.com/ServiceLogin".into(),
+        );
     }
     Ok(())
 }

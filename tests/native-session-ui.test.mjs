@@ -108,3 +108,48 @@ test('explicit auth revocation during restore_google_session hides Retry banner 
  assert.equal(ui.get('google-sign-in').hidden,false,'Re-login button must be visible on explicit revocation');
  assert.match(ui.get('account-state').textContent,/Please sign in again/);
 });
+
+test('OSStatus -34018 and iOS Keychain errors produce clear actionable messages',async()=>{
+ const uiUnsigned=screen({
+  handlers:{
+   account_status:()=>({available:true,has_session:false}),
+   begin_music_login:()=>{throw new Error('iOS Keychain read failed (OSStatus -34018)');},
+  },
+ });
+ await tick();
+ await uiUnsigned.get('google-sign-in').onclick();
+ assert.match(uiUnsigned.get('account-state').textContent,/OSStatus -34018/);
+ assert.match(uiUnsigned.get('account-state').textContent,/unsigned build/i);
+
+ const uiLocked=screen({
+  handlers:{
+   account_status:()=>({available:true,has_session:false}),
+   begin_music_login:()=>{throw new Error('iOS Keychain write failed (OSStatus -25308)');},
+  },
+ });
+ await tick();
+ await uiLocked.get('google-sign-in').onclick();
+ assert.match(uiLocked.get('account-state').textContent,/Keychain/i);
+ assert.doesNotMatch(uiLocked.get('account-state').textContent,/-34018/);
+});
+
+test('Complete sign-in error prompts user to tap Done and leaveGuestMode restores welcome screen',async()=>{
+ const ui=screen({
+  handlers:{
+   account_status:()=>({available:true,has_session:false}),
+   finish_music_login:()=>{throw new Error('Complete sign-in on YouTube Music before finishing');},
+  },
+ });
+ await tick();
+ ui.window.__KYUUTUBE_ACCOUNT__.enterGuestMode();
+ assert.equal(ui.dataset.guestMode,'true');
+ assert.equal(ui.get('welcome-section').hidden,true);
+
+ ui.window.__KYUUTUBE_ACCOUNT__.leaveGuestMode();
+ assert.equal(ui.dataset.guestMode,'false');
+ assert.equal(ui.get('welcome-section').hidden,false);
+
+ await ui.get('google-sign-in').onclick();
+ await ui.get('finish-sign-in').onclick();
+ assert.match(ui.get('account-state').textContent,/tap Done/i);
+});

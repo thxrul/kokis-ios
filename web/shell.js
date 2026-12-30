@@ -5114,7 +5114,16 @@
     const navSettingsBtn = $('nav-settings');
     if (navSettingsBtn) navSettingsBtn.onclick = () => { userNavigated = true; navigateTo('settings'); };
     const accountPill = $('account-pill');
-    if (accountPill) accountPill.onclick = () => navigateTo('home');
+    if (accountPill) {
+      accountPill.onclick = () => {
+        const acct = window.__KYUUTUBE_ACCOUNT__;
+        const state = acct?.getState?.();
+        if (state && state.guest && !state.verified && typeof acct.leaveGuestMode === 'function') {
+          acct.leaveGuestMode();
+        }
+        navigateTo('home');
+      };
+    }
     const goSignIn = $('search-go-signin');
     if (goSignIn) goSignIn.onclick = () => navigateTo('home');
     const searchGuestBtn = $('search-continue-guest');

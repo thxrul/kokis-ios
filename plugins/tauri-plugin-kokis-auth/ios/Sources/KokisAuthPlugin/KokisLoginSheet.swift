@@ -40,17 +40,53 @@ internal func kokisResolveTopViewController(root: UIViewController?) -> UIViewCo
 ///
 /// Security invariants:
 /// - Uses an ephemeral `WKWebsiteDataStore.nonPersistent()` isolated from the main Tauri WebView.
-/// - Registers zero native script message handlers and injects zero user scripts.
-/// - Enforces `KokisAuthValidation.isAllowedLoginURL(...)` on all navigations and intercepts
-///   `target="_blank"` / `window.open` to keep navigation inside the isolated WebView.
+/// - Registers zero native script message handlers; injects only the passkey-disabling script so
+///   Google Sign-In falls back to password/2FA instead of dead-ending without browser entitlements.
+/// - Enforces `KokisAuthValidation.isAllowedLoginURL(...)` on all main-frame navigations,
+///   `isAllowedLoginSubframeURL(...)` on subframes, and intercepts `target="_blank"` / `window.open`.
 /// - Never forwards cookies or tokens in `onLoginReady`.
 public final class KokisLoginViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+  /// Standard iOS Safari identity (WKWebView omits `Version/... Safari/...`, which Google rejects).
+  private static let safariUserAgent =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+
+  /// Disables WebAuthn passkeys before Google's scripts check so apps without Apple's browser
+  /// entitlement cleanly fall back to password / 2FA instead of dead-ending with a passkey error.
+  private static let hidePasskeysScriptSource = """
+    (function () {
+      try {
+        delete window.PublicKeyCredential;
+        Object.defineProperty(window, "PublicKeyCredential", { value: undefined, writable: false, configurable: false });
+      } catch (e) {}
+      try {
+        var credentials = window.navigator && window.navigator.credentials;
+        if (!credentials) { return; }
+        var prototype = Object.getPrototypeOf(credentials);
+        var wrap = function (original) {
+          if (typeof original !== "function") { return original; }
+          return function (options) {
+            if (options && options.publicKey) {
+              return Promise.reject(new DOMException("Passkeys are not available in this app.", "NotAllowedError"));
+            }
+            return original.apply(this, arguments);
+          };
+        };
+        prototype.get = wrap(prototype.get);
+        prototype.create = wrap(prototype.create);
+      } catch (e) {}
+    })();
+    """
+
   private let startURL: URL
   private let dataStore: WKWebsiteDataStore
   private var webView: WKWebView?
+  private var progressView: UIProgressView?
+  private var progressObservation: NSKeyValueObservation?
   private var loginReadyNotified: Bool = false
+  private var probeGeneration: Int = 0
 
-  /// Invoked at most once per session when settled YouTube Music session cookies are detected.
+  /// Invoked at most once per session when settled YouTube Music session cookies are detected
+  /// (or when the user taps Done to finish verification).
   public var onLoginReady: (() -> Void)?
 
   /// Invoked when the user cancels or dismisses the modal login sheet.
@@ -77,35 +113,71 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
       target: self,
       action: #selector(handleCancelTapped)
     )
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      title: "Done",
+      style: .done,
+      target: self,
+      action: #selector(handleDoneTapped)
+    )
 
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = dataStore
-    // Clean content controller with zero message handlers and zero injected user scripts.
-    configuration.userContentController = WKUserContentController()
+    let contentController = WKUserContentController()
+    contentController.addUserScript(
+      WKUserScript(
+        source: Self.hidePasskeysScriptSource,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: false
+      )
+    )
+    configuration.userContentController = contentController
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
 
     let isolatedWebView = WKWebView(frame: .zero, configuration: configuration)
     isolatedWebView.translatesAutoresizingMaskIntoConstraints = false
+    isolatedWebView.customUserAgent = Self.safariUserAgent
     isolatedWebView.navigationDelegate = self
     isolatedWebView.uiDelegate = self
     isolatedWebView.allowsLinkPreview = false
     isolatedWebView.allowsBackForwardNavigationGestures = true
 
+    let bar = UIProgressView(progressViewStyle: .bar)
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    bar.progress = 0.0
+    bar.isHidden = true
+
     view.addSubview(isolatedWebView)
+    view.addSubview(bar)
     NSLayoutConstraint.activate([
+      bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
       isolatedWebView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
       isolatedWebView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       isolatedWebView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       isolatedWebView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     ])
 
+    progressObservation = isolatedWebView.observe(\.estimatedProgress, options: [.new]) {
+      [weak bar] webView, _ in
+      DispatchQueue.main.async {
+        let p = Float(webView.estimatedProgress)
+        bar?.isHidden = p >= 1.0 || p <= 0.0
+        bar?.setProgress(p, animated: p < 1.0)
+      }
+    }
+
+    self.progressView = bar
     self.webView = isolatedWebView
     isolatedWebView.load(URLRequest(url: startURL))
   }
 
   /// Stops navigation and detaches delegates before dismissal.
   public func tearDownWebView() {
+    probeGeneration += 1
+    progressObservation = nil
     webView?.stopLoading()
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
@@ -114,6 +186,7 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
   /// Loads a validated start URL inside the existing login WebView and resets ready tracking.
   public func reloadStartURL(_ url: URL) {
     loginReadyNotified = false
+    probeGeneration += 1
     webView?.load(URLRequest(url: url))
   }
 
@@ -122,6 +195,38 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
     dismiss(animated: true) { [weak self] in
       self?.onDismissedByUser?()
     }
+  }
+
+  @objc private func handleDoneTapped() {
+    guard !loginReadyNotified else {
+      return
+    }
+    onLoginReady?()
+  }
+
+  private func showLoadError(_ error: Error) {
+    let nsError = error as NSError
+    if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+      return
+    }
+    // WebKit fires FrameLoadInterruptedByPolicyChange (102) when redirecting into in-place loads.
+    if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+      return
+    }
+    guard presentedViewController == nil else { return }
+    let alert = UIAlertController(
+      title: "Couldn’t load Google sign-in",
+      message: error.localizedDescription,
+      preferredStyle: .alert
+    )
+    alert.addAction(UIAlertAction(title: "Retry", style: .default) { [weak self] _ in
+      guard let self = self else { return }
+      self.reloadStartURL(self.startURL)
+    })
+    alert.addAction(UIAlertAction(title: "Close", style: .cancel) { [weak self] _ in
+      self?.handleCancelTapped()
+    })
+    present(alert, animated: true)
   }
 
   // MARK: - WKNavigationDelegate
@@ -136,15 +241,15 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
       return
     }
 
-    // Allow internal about:blank / about:srcdoc subframes used by Google sign-in widgets,
-    // while enforcing the exact HTTPS allowlist on all network subframes and main-frame loads.
+    // Allow internal about:blank / about:srcdoc and Google auth/reCAPTCHA/gstatic subframes,
+    // while keeping main-frame loads strictly locked to the 13-host + regional allowlist.
     if let targetFrame = navigationAction.targetFrame, !targetFrame.isMainFrame {
       let scheme = targetURL.scheme?.lowercased()
       if scheme == "about" {
         decisionHandler(.allow)
         return
       }
-      if KokisAuthValidation.isAllowedLoginURL(targetURL.absoluteString) != nil {
+      if KokisAuthValidation.isAllowedLoginSubframeURL(targetURL.absoluteString) != nil {
         decisionHandler(.allow)
       } else {
         decisionHandler(.cancel)
@@ -171,12 +276,29 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
     guard !loginReadyNotified else {
       return
     }
-    guard let currentURL = webView.url,
-      currentURL.host?.lowercased() == "music.youtube.com"
+    guard let host = webView.url?.host?.lowercased(),
+      host == "music.youtube.com" || host == "www.youtube.com" || host == "m.youtube.com"
     else {
       return
     }
-    probeSettledCookies(remainingRetries: 2)
+    probeGeneration += 1
+    probeSettledCookies(attempt: 0, generation: probeGeneration)
+  }
+
+  public func webView(
+    _ webView: WKWebView,
+    didFail navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    showLoadError(error)
+  }
+
+  public func webView(
+    _ webView: WKWebView,
+    didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    showLoadError(error)
   }
 
   // MARK: - WKUIDelegate
@@ -197,27 +319,32 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
 
   // MARK: - Settled Cookie Detection
 
-  private func probeSettledCookies(remainingRetries: Int) {
-    guard !loginReadyNotified else {
+  private func probeSettledCookies(attempt: Int, generation: Int) {
+    guard !loginReadyNotified, generation == probeGeneration else {
       return
     }
     dataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-      guard let self = self, !self.loginReadyNotified else {
+      guard let self = self, !self.loginReadyNotified, generation == self.probeGeneration else {
         return
       }
-      guard self.webView?.url?.host?.lowercased() == "music.youtube.com" else {
+      guard let host = self.webView?.url?.host?.lowercased(),
+        host == "music.youtube.com" || host == "www.youtube.com" || host == "m.youtube.com"
+      else {
         return
       }
 
+      let now = Date()
       let musicCookies = KokisAuthValidation.extractCookies(
         from: cookies,
         forHost: "music.youtube.com",
-        isHttps: true
+        isHttps: true,
+        now: now
       )
       let youtubeCookies = KokisAuthValidation.extractCookies(
         from: cookies,
         forHost: "www.youtube.com",
-        isHttps: true
+        isHttps: true,
+        now: now
       )
 
       var combined = musicCookies
@@ -227,15 +354,24 @@ public final class KokisLoginViewController: UIViewController, WKNavigationDeleg
         combined.append(pair)
       }
 
-      if KokisAuthValidation.hasSettledSessionCookies(combined) {
+      let isReady =
+        (attempt < 8)
+        ? KokisAuthValidation.hasSettledSessionCookies(combined)
+        : KokisAuthValidation.hasCompleteSessionCookies(combined)
+      if isReady && host == "music.youtube.com" {
+        self.loginReadyNotified = true
+        self.onLoginReady?()
+        return
+      }
+      if isReady && attempt >= 4 {
         self.loginReadyNotified = true
         self.onLoginReady?()
         return
       }
 
-      if remainingRetries > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-          self?.probeSettledCookies(remainingRetries: remainingRetries - 1)
+      if attempt < 14 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+          self?.probeSettledCookies(attempt: attempt + 1, generation: generation)
         }
       }
     }

@@ -3296,5 +3296,28 @@ test('Phase 4 shareTrackNative validates track IDs and handleAutomotivePlay disp
   assert.match(shellSrc, /listenFn\(['"]kokis-platform:\/\/automotive-play['"]/);
 });
 
+test('clicking account-pill in Guest Mode calls leaveGuestMode and navigates home', async () => {
+  const ui = createHarness({
+    get_platform_info: { os: 'ios', is_mobile: true, default_design: 'liquid-glass', audio_backend: 'avplayer' },
+  });
+  await tick();
 
+  let leftGuest = 0;
+  let state = { guest: true, verified: false };
+  ui.win.__KYUUTUBE_ACCOUNT__ = {
+    getState: () => state,
+    leaveGuestMode: () => {
+      leftGuest += 1;
+      state = { guest: false, verified: false };
+    },
+  };
 
+  ui.get('account-pill').onclick();
+  await tick();
+  assert.equal(leftGuest, 1);
+
+  state = { guest: false, verified: true };
+  ui.get('account-pill').onclick();
+  await tick();
+  assert.equal(leftGuest, 1);
+});
