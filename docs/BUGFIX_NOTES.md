@@ -556,4 +556,11 @@ These rules apply to every future rewrite, bugfix, performance improvement, or n
 - `node tools/bench_mobile.mjs --check-budgets`: **PASS**
 - `KYUUTUBE_MPV_LIBRARY=/usr/lib/x86_64-linux-gnu/libmpv.so.2 KYUUTUBE_NULL_OUTPUT=1 cargo test --locked --workspace`: **183/183 pass** (`kokis-mobile` 14/14, including `mobile_plugin_commands_are_async_off_main_thread`)
 - `cargo clippy --locked --workspace --all-targets -- -D warnings`: **0 warnings**
+- **CI cache key fix (`18550f2`, `.github/workflows/ios-build.yml`):** Initial `ios-build.yml` run `52634680016` failed because GitHub restored a pre-rename `kokis-mobile` Swift PCH module cache path inside `target/`. Bumped the Cargo cache key and `restore-keys` prefix to `kokis-ios-v2-`.
+- **Live CI & iOS 26.2 Simulator verification:**
+  - `ci-verify.yml` (`52634681166` on `69c6816`): **PASS** (1m58s).
+  - `ios-build.yml` (`52636097976` on `18550f2`): **PASS** (30m03s; Rust iOS Simulator library, all SwiftPM plugin tests, unsigned Simulator `.zip`, and ARM64 sideload `.ipa`, artifact `kokis-mobile-ios`).
+  - Temporary iOS 26.2 Simulator launch verification (`52640899226` on `debug/ios-sim-diag`, deleted afterward): both Dark Mode (`screen-dark-25s.png`, `415,589 B`) and Light Mode (`screen-light-25s.png`, `415,750 B`) rendered the full Liquid Glass UI instead of `#000000` black (`71,692 B` previously); `KeyWindow` attached cleanly (`evaluatedApplicationKeyWindow: 0x10370ee80` vs `0x0` previously); all URL scheme / IPC tasks completed (`schemeHandler=1` 9/9, `schemeHandler=2` 23/23, `schemeHandler=3` 29/30 with 0 pending).
+  - Follow-up notes (out of scope for the black-screen fix): unsigned Simulator builds log `SecError -34018` on Keychain lookup (no entitlements); narrow portrait header wraps `"Kokis Mobile"` onto two lines and stacks `"Sign in"` / `"About"`.
+
 
