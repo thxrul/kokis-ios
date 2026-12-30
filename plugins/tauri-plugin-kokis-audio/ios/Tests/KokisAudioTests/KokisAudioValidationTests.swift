@@ -297,11 +297,14 @@ final class KokisAudioValidationTests: XCTestCase {
       }
     }
 
-    XCTAssertNil(lastSnap.streamError, "Unexpected AVQueuePlayer error: \(lastSnap.streamError ?? "")")
+    XCTAssertNil(
+      lastSnap.streamError,
+      "Unexpected AVQueuePlayer error: \(lastSnap.streamError ?? "") | \(engine.debugStateDescription()) | reqs=\(server.requestLog)"
+    )
     let advanced = (lastSnap.positionSeconds ?? 0) > 0.05 || lastSnap.eofReached
     XCTAssertTrue(
       advanced,
-      "Expected playback to advance past 0.05s or reach EOF, got pos=\(String(describing: lastSnap.positionSeconds)) dur=\(String(describing: lastSnap.durationSeconds)) eof=\(lastSnap.eofReached) paused=\(lastSnap.paused) requests=\(server.receivedRequestCount)"
+      "Expected playback to advance past 0.05s or reach EOF, got pos=\(String(describing: lastSnap.positionSeconds)) dur=\(String(describing: lastSnap.durationSeconds)) eof=\(lastSnap.eofReached) paused=\(lastSnap.paused) requests=\(server.receivedRequestCount) payloadBytes=\(payload.count) | \(engine.debugStateDescription()) | reqs=\(server.requestLog)"
     )
   }
 
@@ -362,11 +365,24 @@ private final class LoopbackRangeTestServer: @unchecked Sendable {
   private var listenFd: Int32
   private var stopped = false
   private var requestCount = 0
+  private var requestLogEntries: [String] = []
 
   var receivedRequestCount: Int {
     lock.lock()
     defer { lock.unlock() }
     return requestCount
+  }
+
+  var requestLog: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return requestLogEntries
+  }
+
+  private func appendLog(_ entry: String) {
+    lock.lock()
+    requestLogEntries.append(entry)
+    lock.unlock()
   }
 
   init(payload: Data, contentType: String) throws {
@@ -513,26 +529,37 @@ private final class LoopbackRangeTestServer: @unchecked Sendable {
     let body = total == 0 ? Data() : payload.subdata(in: start..<(end + 1))
     let status = isRange ? "206 Partial Content" : "200 OK"
     var hdr = "HTTP/1.1 \(status)\r\nAccept-Ranges: bytes\r\nContent-Type: \(contentType)\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: \(body.count)\r\n"
+    var crDesc = "none"
     if isRange {
-      hdr += "Content-Range: bytes \(start)-\(end)/\(total)\r\n"
+      crDesc = "bytes \(start)-\(end)/\(total)"
+      hdr += "Content-Range: \(crDesc)\r\n"
     }
     hdr += "\r\n"
-    Self.sendAll(fd, Data(hdr.utf8))
-    if !isHead && !body.isEmpty {
-      Self.sendAll(fd, body)
+    let hdrBytes = Data(hdr.utf8)
+    let hRes = Self.sendAll(fd, hdrBytes)
+    var bRes = (sent: 0, err: Int32(0))
+    if hRes.err == 0 && !isHead && !body.isEmpty {
+      bRes = Self.sendAll(fd, body)
     }
+    let rawRange = reqStr.split(separator: "\r\n").first { $0.lowercased().hasPrefix("range:") }.map(String.init) ?? "none"
+    appendLog("[\(firstLine)] [\(rawRange)] -> \(status) cr=\(crDesc) len=\(body.count) hdrSent=\(hRes.sent)/\(hdrBytes.count) hdrErr=\(hRes.err) bodySent=\(bRes.sent)/\(isHead ? 0 : body.count) bodyErr=\(bRes.err)")
   }
 
-  private static func sendAll(_ fd: Int32, _ data: Data) {
+  private static func sendAll(_ fd: Int32, _ data: Data) -> (sent: Int, err: Int32) {
+    var sent = 0
+    var lastErr: Int32 = 0
     data.withUnsafeBytes { raw in
       guard let base = raw.baseAddress else { return }
-      var sent = 0
       while sent < data.count {
         let n = Darwin.send(fd, base.advanced(by: sent), data.count - sent, 0)
-        if n <= 0 { break }
+        if n <= 0 {
+          lastErr = errno
+          break
+        }
         sent += n
       }
     }
+    return (sent, lastErr)
   }
 }
 #endif

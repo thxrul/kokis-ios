@@ -285,6 +285,40 @@ public final class KokisAudioEngine {
     }
   }
 
+  internal func debugStateDescription() -> String {
+    onMainSync {
+      let pStatus = self.player.status.rawValue
+      let pErr = self.player.error.map { String(describing: $0) } ?? "nil"
+      let tcs = self.player.timeControlStatus.rawValue
+      let waitReason = self.player.reasonForWaitingToPlay?.rawValue ?? "nil"
+      let rate = self.player.rate
+      let defRate: String
+      if #available(iOS 16.0, *) {
+        defRate = "\(self.player.defaultRate)"
+      } else {
+        defRate = "n/a"
+      }
+      guard let item = self.currentItem else {
+        return "player(status=\(pStatus) err=\(pErr) tcs=\(tcs) wait=\(waitReason) rate=\(rate) defRate=\(defRate) hasItem=false)"
+      }
+      let iStatus = item.status.rawValue
+      let iErr = item.error.map { String(describing: $0) } ?? "nil"
+      let durSec = CMTimeGetSeconds(item.duration)
+      let durDesc = "sec=\(durSec) numeric=\(item.duration.isNumeric) indef=\(item.duration.isIndefinite)"
+      let likely = item.isPlaybackLikelyToKeepUp
+      let empty = item.isPlaybackBufferEmpty
+      let ranges = item.loadedTimeRanges.map { v -> String in
+        let r = v.timeRangeValue
+        return "\(CMTimeGetSeconds(r.start))+\(CMTimeGetSeconds(r.duration))"
+      }
+      let errLog = item.errorLog()?.events.map {
+        "\($0.errorDomain)/\($0.errorStatusCode)/\($0.errorComment ?? "")"
+      } ?? []
+      let accessCount = item.accessLog()?.events.count ?? 0
+      return "player(status=\(pStatus) err=\(pErr) tcs=\(tcs) wait=\(waitReason) rate=\(rate) defRate=\(defRate) hasItem=true) item(status=\(iStatus) err=\(iErr) dur=[\(durDesc)] likely=\(likely) empty=\(empty) ranges=\(ranges) errLog=\(errLog) accessCount=\(accessCount))"
+    }
+  }
+
   // MARK: - Internal Playback Setup (Main Queue)
 
   private func loadAssetOnMain(

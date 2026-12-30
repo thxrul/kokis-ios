@@ -1,12 +1,12 @@
-name: Publish Beta 1 iOS Release
+name: Publish Beta iOS Release
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (e.g. v0.1.0-beta.1)
+        description: Release tag (e.g. v0.1.1-beta.2)
         required: true
-        default: 'v0.1.0-beta.1'
+        default: 'v0.1.1-beta.2'
       source_sha:
         description: Full 40-char commit SHA matching the green iOS build run
         required: true
@@ -16,7 +16,7 @@ on:
       title:
         description: Release title
         required: true
-        default: 'Kokis iOS v0.1.0-beta.1 (Beta 1)'
+        default: 'Kokis iOS v0.1.1-beta.2 (Beta 2)'
       prerelease:
         description: Mark release as pre-release
         required: true
@@ -101,10 +101,10 @@ jobs:
           notes = textwrap.dedent(f"""\
               # {title}
 
-              First public beta release of **Kokis iOS** — a native YouTube Music client for iOS built with **Rust**, **Tauri v2**, and **Liquid Glass**.
+              Beta release of **Kokis iOS** — a native YouTube Music client for iOS built with **Rust**, **Tauri v2**, and **Liquid Glass**.
 
-              - **Liquid Glass UI:** Apple Liquid Glass design (`web/liquid-glass.css` + `web/refraction.js` rim refraction over an opaque theme-matched WebView ground), floating capsule navigation & mini-player, swipe gestures, and haptics.
-              - **Audio & Security:** **AVQueuePlayer** + `MTAudioProcessingTap` 10-band biquad EQ, **iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`), non-persistent `WKWebView` login, and optional CarPlay.
+              - **Liquid Glass UI:** Monochrome iOS 26+ Liquid Glass design (`web/liquid-glass.css` + `web/refraction.js`), zero gradients or colored tap/focus highlights, enlarged icon-only header, floating capsule navigation with interactive sliding & magnifying loupe, fixed scrollable Library chips & track rows with `•••` menu, single-row mini-player, and audio scrubber selector removed.
+              - **Audio & Security:** **AVQueuePlayer** with iOS-native MP4/AAC format selection, MIME-typed loopback Range proxy with initial-chunk cache, lazy `MTAudioProcessingTap` 10-band biquad EQ, **iOS Keychain** (`AfterFirstUnlockThisDeviceOnly`), non-persistent `WKWebView` login, and optional CarPlay.
               - **Android:** See [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android) for the Material 3 Android app.
 
               ## Installation (iOS 15+ ARM64)

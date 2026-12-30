@@ -15,8 +15,8 @@ Looking for Android? See [`thxrul/kokis-android`](https://github.com/thxrul/koki
 - **Desktop (Windows / Linux / macOS)** — keeps the existing **Material 3**
   desktop experience with `libmpv` playback unchanged for host development and testing.
 
-> **Status:** **Beta 1 (`v0.1.0-beta.1`)** — download compiled iOS builds from
-> [Releases (`v0.1.0-beta.1`)](https://github.com/thxrul/kokis-ios/releases/tag/v0.1.0-beta.1),
+> **Status:** **Beta 2 (`v0.1.1-beta.2`)** — download compiled iOS builds from
+> [Releases (`v0.1.1-beta.2`)](https://github.com/thxrul/kokis-ios/releases/tag/v0.1.1-beta.2),
 > review the architecture in [`docs/MOBILE_PORT_PLAN.md`](docs/MOBILE_PORT_PLAN.md),
 > and follow [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) for physical-device smoke tests.
 
@@ -24,13 +24,13 @@ Looking for Android? See [`thxrul/kokis-android`](https://github.com/thxrul/koki
 
 ## Table of contents
 
-- [Beta 1 Installation (Android & iOS)](#getting-started)
+- [Beta 2 Installation (iOS)](#getting-started)
 - [Mobile Port Roadmap](docs/MOBILE_PORT_PLAN.md)
 - [Release Checklist (Android & iOS)](docs/RELEASE_CHECKLIST.md)
 - [Features](#features)
 - [How it works (the short version)](#how-it-works-the-short-version)
 - [Privacy & security](#privacy--security)
-- [Known Beta 1 Limitations](#to-be-fixed)
+- [Known Beta 2 Limitations](#to-be-fixed)
 - [Building from source](#building-from-source)
 - [Building & CI (Android & iOS)](#building--ci-android--ios)
 - [Project layout](#project-layout)
@@ -42,36 +42,27 @@ Looking for Android? See [`thxrul/kokis-android`](https://github.com/thxrul/koki
 
 ## Getting started
 
-Download the **Beta 1 (`v0.1.0-beta.1`)** release assets from the
-[GitHub Releases page](https://github.com/thxrul/kokis-mobile/releases/tag/v0.1.0-beta.1)
+Download the **Beta 2 (`v0.1.1-beta.2`)** release assets from the
+[GitHub Releases page](https://github.com/thxrul/kokis-ios/releases/tag/v0.1.1-beta.2)
 and verify checksums against `SHA256SUMS.txt`:
 
 ```bash
 sha256sum --check SHA256SUMS.txt
 ```
 
-### Android (Material 3 — Android 7.0+ / API 24+)
-
-1. Download **`KokisMobile-0.1.0-beta.1-android-universal-beta.apk`** (universal
-   `arm64-v8a`, `armeabi-v7a`, and `x86_64`).
-2. Open the APK on your device and allow **Install unknown apps** when prompted.
-   *(Beta APKs are signed with an ephemeral beta key — uninstall any prior build
-   signed with a different key before installing.)*
-3. Launch **Kokis Mobile** and either **Sign in with Google** (stored securely in
-   **Android Keystore**) or **Continue without signing in** as a guest.
-4. An `.aab` bundle (`KokisMobile-0.1.0-beta.1-android-app-universal-release.aab`)
-   is also attached for `bundletool` or Play Store internal testing.
-
 ### iOS (Liquid Glass — iOS 15+ ARM64)
 
-1. Download **`KokisMobile-0.1.0-beta.1-ios-arm64-unsigned.ipa`** and sideload it
+1. Download **`KokisMobile-0.1.1-beta.2-ios-arm64-unsigned.ipa`** and sideload it
    onto your iPhone or iPad with **AltStore**, **SideStore**, or **Sideloadly**
    (which re-signs the `.ipa` with your Apple ID).
-2. Or download **`KokisMobile-0.1.0-beta.1-ios-simulator.zip`**, unzip it, and
-   drop the `.app` onto an Xcode **iOS Simulator** (`x86_64` — runs natively
-   on Intel Macs and via Rosetta Simulator on Apple Silicon).
+2. Or download **`KokisMobile-0.1.1-beta.2-ios-simulator.zip`**, unzip it, and
+   run the `.app` in Xcode's **iOS Simulator** (`arm64` — native on Apple Silicon Macs).
 3. Sign in with Google inside the isolated `WKWebView` sheet (stored securely in
    **iOS Keychain**), or browse and play in guest mode.
+
+### Android (Material 3 — Android 7.0+ / API 24+)
+
+Android builds now live in [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android).
 
 ### Desktop (Linux / macOS / Windows)
 
@@ -288,16 +279,15 @@ For readers who want the shape of it without the deep end:
 
 ## To be fixed
 
-Known **Beta 1 (`v0.1.0-beta.1`)** caveats:
+Known **Beta 2 (`v0.1.1-beta.2`)** caveats:
 
-- **Beta signing (no store cert yet).** Android ships a universal beta-signed
-  APK (installable directly) plus an unsigned release `.aab`. iOS ships an
+- **Beta signing (no store cert yet).** Android ships separately in
+  [`thxrul/kokis-android`](https://github.com/thxrul/kokis-android). iOS ships an
   unsigned ARM64 `.ipa` (sideload via AltStore, SideStore, or Sideloadly) plus
   an Xcode Simulator `.zip`. Always verify downloads against `SHA256SUMS.txt`.
-- **Real-device smoke ongoing.** All unit, Rust workspace, multi-ABI Android
-  NDK, Gradle Kotlin, and Swift/Xcode build checks run in CI; physical hardware
-  testing for Bluetooth, CarPlay, Android Auto, and battery/thermal audits is
-  tracked in [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
+- **Real-device smoke ongoing.** All unit, Rust workspace, and Swift/Xcode build
+  checks run in CI; physical hardware testing for Bluetooth, CarPlay, and
+  battery/thermal audits is tracked in [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md).
 - **Guest mode has no library.** Likes, uploads, podcasts, and your YouTube
   playlists need sign-in.
 - **Animated covers aren't universal.** Only albums with an official animated
@@ -305,7 +295,7 @@ Known **Beta 1 (`v0.1.0-beta.1`)** caveats:
 - **Lyrics availability varies.** Some tracks have no usable lyrics anywhere;
   the app shows "No lyrics available" rather than guessing.
 - **No auto-update.** Check the
-  [Releases page](https://github.com/thxrul/kokis-mobile/releases) for newer
+  [Releases page](https://github.com/thxrul/kokis-ios/releases) for newer
   beta builds.
 
 ---
@@ -448,7 +438,7 @@ accessibility budget profiler); results are recorded in
 | Symptom | What to try |
 |---|---|
 | Android blocks APK install | Enable **Install unknown apps** for your browser/file manager. If upgrading from a build signed with a different key, uninstall the previous app first. |
-| iOS says app is untrusted or unsigned | Sideload `KokisMobile-0.1.0-beta.1-ios-arm64-unsigned.ipa` using AltStore, SideStore, or Sideloadly so it is re-signed with your Apple ID, then trust your developer profile in **Settings → General → VPN & Device Management**. |
+| iOS says app is untrusted or unsigned | Sideload `KokisMobile-0.1.1-beta.2-ios-arm64-unsigned.ipa` using AltStore, SideStore, or Sideloadly so it is re-signed with your Apple ID, then trust your developer profile in **Settings → General → VPN & Device Management**. |
 | A song keeps stopping or won't play | Try again, lower the quality in Settings → Audio FX, or skip to another track. (Mid-track HTTP 403 expiration is recovered automatically via lease refresh.) |
 | Lyrics look wrong or are missing | Some tracks simply have no lyrics; the app says so instead of showing junk. Synced lyrics depend on external providers being reachable. |
 | "Saved session paused" banner | Your sign-in is saved but YouTube Music couldn't be reached — check your connection, then hit **Retry connection**. |

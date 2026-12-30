@@ -669,6 +669,13 @@ These rules apply to every future rewrite, bugfix, performance improvement, or n
 - `cargo test --locked --workspace`: **PASS** (0 failed)
 - `cargo clippy --locked --workspace --all-targets -- -D warnings`: **0 warnings**
 - Headless Chrome v2 previews (dark & light Library + Settings, inspected after fixing `.seek-row` mini-player leak, loupe label rim clearance, and Settings header wrap / `.color-accent-unified` hairline): confirmed clean single-row mini-player, centered magnified tab loupe inside the `74px` bulging rim, single-line Settings title with no stray hairline, zero gradients, and non-overlapping scrollable Library chips.
-- *Pending CI / `xcode-27` / Simulator / `v0.1.0-beta.1` release results will be appended after verification.*
+- **Beta 2 (`0.1.1-beta.2`) version bump & docs:** Updated `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `Cargo.lock`, `README.md` (Beta 2 `v0.1.1-beta.2` links and iOS-only install instructions), and `.github/workflows/beta-release.yml` defaults.
+- **CI & Xcode 27.2 verification:**
+  - `ci-verify.yml`: `52769111563` (`8ccb79b`) **PASS** (Rust 2m18s, Web/Python/Perf 22s); `52774270770` (`1691a91`) **PASS** (Rust 2m13s, Web/Python/Perf 28s).
+  - `ios-build.yml` (`xcode-27` / Xcode 27.2):
+    - `52769150964` (`8ccb79b`): Rust `aarch64-apple-ios-sim` build & Swift compilation passed; `KokisAudioValidationTests` 11/12 passed (`testNeedsAudioTapOnlyWhenDspEnabled` + loopback extension tests passed). `testEnginePlaysLoopbackM4aStreamOverHttpRange` failed inside the `AVAssetWriter` test fixture (`Code=4`).
+    - `52774269562` (`1691a91`, switched fixture to synchronous `AVAudioFile` + `SO_NOSIGPIPE` + suffix byte ranges + request counter): `AVAudioFile` fixture succeeded, `KokisAudioValidationTests` 11/12 passed, and `testEnginePlaysLoopbackM4aStreamOverHttpRange` stalled with `pos=Optional(0.0) dur=nil eof=false paused=false requests=1 streamError=nil`. Added iOS-15-safe `debugStateDescription()` and `LoopbackRangeTestServer.requestLog` so the next `xcode-27` run captures full `AVQueuePlayer`/`AVPlayerItem`/HTTP Range diagnostics.
+    - Temporary `debug/audio-sim-diag` diagnostic runs (branch deleted locally & remotely): `52781020935` caught an unguarded `player.defaultRate` (iOS 16+); subsequent runs `52777934126`, `52782198465`, `52788003896` (`macos-15`), and `52790999055` (`[xcode-27, macos-latest]`) all timed out at 15m0s with GitHub's annotation *"The job was not acquired by Runner of type hosted even after multiple attempts"* / *"Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."*
+  - *Pending `v0.1.1-beta.2` GitHub release: requires a green `ios-build.yml` run on `xcode-27` once macOS arm64 runner capacity recovers and `testEnginePlaysLoopbackM4aStreamOverHttpRange` is resolved.*
 
 
