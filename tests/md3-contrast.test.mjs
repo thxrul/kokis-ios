@@ -897,6 +897,9 @@ test('Phase 1 mobile shell: viewport-fit=cover, default material3 design, strict
   assert.match(liquidGlassCss, /--lg-glass-refract:/);
   assert.match(liquidGlassCss, /--lg-glass-thick:/);
   assert.match(liquidGlassCss, /--lg-ambient:[\s\S]*?radial-gradient\(/);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\]\s*\{\s*background-color:\s*var\(--lg-ground\);/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] body\s*\{[^}]*background:\s*transparent;/s);
+  assert.match(liquidGlassCss, /html\[data-design="liquid-glass"\] body::before\s*\{[^}]*z-index:\s*-1;/s);
   assert.match(liquidGlassCss, /linear-gradient\(\s*135deg,\s*var\(--lg-rim-1\)/);
   assert.match(liquidGlassCss, /mask-composite:\s*xor/);
   assert.match(liquidGlassCss, /content-box exclude/);

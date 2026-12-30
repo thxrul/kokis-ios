@@ -378,13 +378,18 @@ html[data-design="liquid-glass"][data-theme="light"][data-custom-accent="true"] 
 }
 
 /* ---- Base Typography, Luminous Ambient Wash & Focus ---- */
+html[data-design="liquid-glass"] {
+  background-color: var(--lg-ground);
+}
+
 html[data-design="liquid-glass"] body {
   font-family: var(--lg-font);
   font-size: 15px;
   line-height: 20px;
   font-weight: 400;
   color: var(--lg-label);
-  background: var(--lg-ground);
+  background: transparent;
+  background-color: transparent;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
@@ -393,16 +398,19 @@ html[data-design="liquid-glass"] body::before {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: -2;
+  z-index: -1;
   background-image: var(--lg-ambient);
   background-repeat: no-repeat;
-  background-size: cover;
+  background-size: 100% 100%;
+  contain: none;
+  transform: none;
+  will-change: auto;
   pointer-events: none;
 }
 
 html[data-design="liquid-glass"][data-bg-style="minimal"] body::before {
+  display: none;
   background-image: none;
-  background-color: var(--lg-ground);
 }
 
 html[data-design="liquid-glass"] h1,
